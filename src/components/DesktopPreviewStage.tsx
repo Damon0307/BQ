@@ -1,0 +1,259 @@
+import React, { useEffect, useRef, useState } from "react";
+import { EyeOff, Ghost, LayoutGrid, Plus, RotateCcw } from "lucide-react";
+import { api } from "../lib/api";
+import { AppConfig, Note, Reminder, SkinId } from "../types";
+import { HubWindow } from "./HubWindow";
+import { NoteWindow } from "./NoteWindow";
+
+/**
+ * Interactive multi-note Windows desktop simulation used ONLY when running in a standard web browser
+ * (outside Tauri desktop runtime) so all 4 skins and floating sticky notes can be previewed live.
+ */
+export const DesktopPreviewStage: React.FC = () => {
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [config, setConfig] = useState<AppConfig | null>(null);
+  const [openNoteIds, setOpenNoteIds] = useState<string[]>([]);
+  const [showHub, setShowHub] = useState(false);
+  const [bossHidden, setBossHidden] = useState(false);
+  const [zOrder, setZOrder] = useState<string[]>([]);
+
+  const dragRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  const loadAll = async () => {
+    const [list, rems, cfg] = await Promise.all([
+      api.listNotes(false),
+      api.listReminders(),
+      api.getConfig(),
+    ]);
+    setNotes(list);
+    setReminders(rems);
+    setConfig(cfg);
+    setOpenNoteIds((prev) =>
+      prev.length > 0 ? prev : list.slice(0, 4).map((n) => n.id)
+    );
+    setZOrder((prev) => (prev.length > 0 ? prev : list.map((n) => n.id)));
+  };
+
+  useEffect(() => {
+    void loadAll();
+  }, []);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      setNotes((prev) =>
+        prev.map((n) =>
+          n.id === drag.id
+            ? {
+                ...n,
+                bounds: {
+                  ...n.bounds,
+                  x: Math.max(8, drag.origX + dx),
+                  y: Math.max(44, drag.origY + dy),
+                },
+              }
+            : n
+        )
+      );
+    };
+    const onUp = () => {
+      if (dragRef.current) {
+        const id = dragRef.current.id;
+        dragRef.current = null;
+        setNotes((curr) => {
+          const target = curr.find((n) => n.id === id);
+          if (target) {
+            void api.updateNote({ id: target.id, bounds: target.bounds });
+          }
+          return curr;
+        });
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, []);
+
+  const bringToFront = (id: string) => {
+    setZOrder((prev) => [...prev.filter((x) => x !== id), id]);
+  };
+
+  const handleCreate = async (skin: SkinId) => {
+    const created = await api.createNote({ skin });
+    setNotes((prev) => [created, ...prev]);
+    setOpenNoteIds((prev) => [...prev, created.id]);
+    bringToFront(created.id);
+  };
+
+  const visibleNotes = notes.filter((n) => openNoteIds.includes(n.id));
+
+  return (
+    <div
+      className="relative h-screen w-screen overflow-hidden select-none"
+      style={{
+        background:
+          "radial-gradient(circle at 20% 20%, #2a3342 0%, #171c26 55%, #0f131a 100%)",
+      }}
+    >
+      {/* Simulated Windows Taskbar / Top Preview Bar */}
+      <div className="relative z-50 flex h-10 items-center justify-between border-b border-white/10 bg-black/45 px-4 text-xs text-white/90 backdrop-blur-md">
+        <div className="flex items-center gap-2.5">
+          <span className="rounded bg-[#b83b2e] px-1.5 py-0.5 font-serif font-bold text-[#faf5eb]">
+            笺
+          </span>
+          <span className="font-semibold">BQ Windows 便携便签 · 桌面预览工作台</span>
+          <span className="hidden text-[11px] text-white/55 md:inline">
+            支持拖拽便签、Ctrl+滚轮调透明、双击标题栏折叠、4大皮肤即时切换
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleCreate("ink-wash")}
+            className="flex items-center gap-1 rounded-md bg-[#b83b2e] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#c94537] cursor-pointer"
+          >
+            <Plus size={12} />
+            水墨便签
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCreate("classic-paper")}
+            className="flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1 text-[11px] hover:bg-white/20 cursor-pointer"
+          >
+            <Plus size={12} />
+            便利贴
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              await api.unlockClickThroughAll();
+              await loadAll();
+            }}
+            className="flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[11px] hover:bg-white/20 cursor-pointer"
+            title="解除所有便签的鼠标穿透"
+          >
+            <Ghost size={12} />
+            解除穿透
+          </button>
+          <button
+            type="button"
+            onClick={() => setBossHidden((v) => !v)}
+            className="flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[11px] hover:bg-white/20 cursor-pointer"
+          >
+            <EyeOff size={12} />
+            {bossHidden ? "恢复显示" : "老板键"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowHub((v) => !v)}
+            className="flex items-center gap-1 rounded-md bg-white/15 px-2.5 py-1 text-[11px] font-medium hover:bg-white/25 cursor-pointer"
+          >
+            <LayoutGrid size={12} />
+            {showHub ? "桌面便签" : "管理中心"}
+          </button>
+        </div>
+      </div>
+
+      {/* Boss-Key Hidden State */}
+      {bossHidden ? (
+        <div className="flex h-[calc(100vh-40px)] flex-col items-center justify-center gap-3 text-white/75">
+          <p className="text-sm">老板键已激活 —— 所有桌面便签与管理中心已瞬间隐藏</p>
+          <button
+            type="button"
+            onClick={() => setBossHidden(false)}
+            className="flex items-center gap-1.5 rounded-lg bg-[#b83b2e] px-4 py-2 text-xs font-medium text-white cursor-pointer"
+          >
+            <RotateCcw size={13} />
+            恢复所有便签窗口
+          </button>
+        </div>
+      ) : showHub ? (
+        <div className="mx-auto h-[calc(100vh-56px)] max-w-6xl p-4">
+          <HubWindow
+            onOpenNoteInPreview={(note) => {
+              setShowHub(false);
+              setOpenNoteIds((prev) =>
+                prev.includes(note.id) ? prev : [...prev, note.id]
+              );
+              bringToFront(note.id);
+              void loadAll();
+            }}
+            onSwitchToDesktopStage={() => setShowHub(false)}
+          />
+        </div>
+      ) : (
+        <div className="relative h-[calc(100vh-40px)] w-full">
+          {visibleNotes.map((note) => {
+            const zIndex = 10 + zOrder.indexOf(note.id);
+            const rem = reminders.find((r) => r.note_id === note.id && r.enabled);
+            return (
+              <div
+                key={note.id}
+                onMouseDown={() => bringToFront(note.id)}
+                style={{
+                  position: "absolute",
+                  left: note.bounds.x,
+                  top: note.bounds.y - 40,
+                  width: note.bounds.w,
+                  height: note.collapsed ? 42 : note.bounds.h,
+                  zIndex,
+                  transition: "height 0.18s ease",
+                }}
+              >
+                <NoteWindow
+                  note={note}
+                  inkFontStyle={config?.ink_font_style}
+                  reminder={rem}
+                  onUpdated={(updated) => {
+                    setNotes((prev) =>
+                      prev.map((n) => (n.id === updated.id ? updated : n))
+                    );
+                  }}
+                  onDeleted={(id) => {
+                    setNotes((prev) => prev.filter((n) => n.id !== id));
+                    setOpenNoteIds((prev) => prev.filter((x) => x !== id));
+                  }}
+                  onReminderSaved={(saved) =>
+                    setReminders((prev) => [
+                      ...prev.filter((r) => r.id !== saved.id),
+                      saved,
+                    ])
+                  }
+                  onReminderDeleted={(id) =>
+                    setReminders((prev) => prev.filter((r) => r.id !== id))
+                  }
+                  onClosePreview={() =>
+                    setOpenNoteIds((prev) => prev.filter((x) => x !== note.id))
+                  }
+                  onStartDragPreview={(e) => {
+                    dragRef.current = {
+                      id: note.id,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      origX: note.bounds.x,
+                      origY: note.bounds.y,
+                    };
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

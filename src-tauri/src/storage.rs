@@ -1,0 +1,1366 @@
+use crate::crypto::{decrypt_content, encrypt_content, is_encrypted_block};
+use crate::markdown::{
+    content_hash, extract_todos, parse_note_markdown, safe_note_filename, serialize_note_markdown,
+    toggle_todo_line,
+};
+use crate::models::{
+    AppConfig, BackupInfo, ClipboardItem, Note, NoteBounds, NoteRevision, NoteUpdatePayload,
+    Reminder, SkinId, TodoItem,
+};
+use crate::portable::PortablePaths;
+use chrono::{DateTime, Datelike, Duration, Utc};
+use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+pub struct StorageEngine {
+    pub paths: PortablePaths,
+    conn: Connection,
+    /// In-memory session keys for currently unlocked encrypted notes (never persisted to disk).
+    unlocked_passwords: HashMap<String, String>,
+    /// Tracks recent hashes written by BQ itself so the filesystem watcher avoids redundant reloads.
+    known_hashes: HashMap<String, String>,
+}
+
+impl StorageEngine {
+    pub fn open(override_root: Option<PathBuf>) -> Result<Self, String> {
+        let paths = PortablePaths::resolve(override_root)?;
+        let conn = Connection::open(&paths.db_path)
+            .map_err(|e| format!("Failed to open SQLite database: {e}"))?;
+
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA foreign_keys = ON;
+
+            CREATE TABLE IF NOT EXISTS notes_meta (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                skin TEXT NOT NULL,
+                paper_color TEXT NOT NULL,
+                ink_variant TEXT NOT NULL,
+                ink_watermark TEXT NOT NULL,
+                tags_json TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                locked INTEGER NOT NULL DEFAULT 0,
+                collapsed INTEGER NOT NULL DEFAULT 0,
+                click_through INTEGER NOT NULL DEFAULT 0,
+                edge_dock TEXT NOT NULL DEFAULT 'none',
+                opacity REAL NOT NULL DEFAULT 0.98,
+                bounds_json TEXT NOT NULL,
+                archived INTEGER NOT NULL DEFAULT 0,
+                deleted INTEGER NOT NULL DEFAULT 0,
+                file_path TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+                note_id UNINDEXED,
+                title,
+                tags,
+                content,
+                tokenize = 'trigram'
+            );
+
+            CREATE TABLE IF NOT EXISTS todos_index (
+                note_id TEXT NOT NULL,
+                note_title TEXT NOT NULL,
+                line_number INTEGER NOT NULL,
+                text TEXT NOT NULL,
+                checked INTEGER NOT NULL DEFAULT 0,
+                skin TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (note_id, line_number)
+            );
+
+            CREATE TABLE IF NOT EXISTS note_revisions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                note_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_revisions_note ON note_revisions(note_id, id DESC);
+
+            CREATE TABLE IF NOT EXISTS reminders (
+                id TEXT PRIMARY KEY,
+                note_id TEXT NOT NULL,
+                note_title TEXT NOT NULL,
+                fire_at TEXT NOT NULL,
+                repeat_rule TEXT NOT NULL DEFAULT 'none',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_fired_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS clipboard_history (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                content TEXT NOT NULL,
+                preview TEXT NOT NULL,
+                asset_path TEXT,
+                content_hash TEXT NOT NULL UNIQUE,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            ",
+        )
+        .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))?;
+
+        let mut engine = Self {
+            paths,
+            conn,
+            unlocked_passwords: HashMap::new(),
+            known_hashes: HashMap::new(),
+        };
+
+        engine.sync_from_disk()?;
+        engine.seed_welcome_notes_if_empty()?;
+        Ok(engine)
+    }
+
+    pub fn load_config(&self) -> AppConfig {
+        let mut cfg = if self.paths.config_path.exists() {
+            fs::read_to_string(&self.paths.config_path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
+                .unwrap_or_default()
+        } else {
+            let default_cfg = AppConfig::default();
+            let _ = self.save_config(&default_cfg);
+            default_cfg
+        };
+        cfg.portable_dir = self.paths.data_dir.to_string_lossy().to_string();
+        cfg.custom_fonts = self.paths.discover_custom_fonts();
+        cfg
+    }
+
+    pub fn save_config(&self, cfg: &AppConfig) -> Result<AppConfig, String> {
+        let json =
+            serde_json::to_string_pretty(cfg).map_err(|e| format!("Config serialize error: {e}"))?;
+        fs::write(&self.paths.config_path, json)
+            .map_err(|e| format!("Failed to write config.json: {e}"))?;
+        Ok(self.load_config())
+    }
+
+    /// Scans `./data/notes/` and `./data/trash/` to ingest externally added or edited `.md` files.
+    pub fn sync_from_disk(&mut self) -> Result<usize, String> {
+        let mut synced = 0usize;
+        let scan_targets = [
+            (self.paths.notes_dir.clone(), false),
+            (self.paths.trash_dir.clone(), true),
+        ];
+
+        for (dir, is_deleted) in scan_targets {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                    continue;
+                }
+                let Ok(raw) = fs::read_to_string(&path) else {
+                    continue;
+                };
+                let hash = content_hash(&raw);
+                let path_str = path.to_string_lossy().to_string();
+
+                let existing_hash: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT content_hash FROM notes_meta WHERE file_path = ?1",
+                        params![&path_str],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .unwrap_or(None);
+
+                if existing_hash.as_deref() == Some(hash.as_str()) {
+                    self.known_hashes.insert(path_str, hash);
+                    continue;
+                }
+
+                let note = parse_note_markdown(&raw, &path_str, is_deleted);
+                self.upsert_note_in_db(&note, &hash)?;
+                self.known_hashes.insert(path_str, hash);
+                synced += 1;
+            }
+        }
+        Ok(synced)
+    }
+
+    fn seed_welcome_notes_if_empty(&mut self) -> Result<(), String> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM notes_meta", [], |r| r.get(0))
+            .unwrap_or(0);
+        if count > 0 {
+            return Ok(());
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let starter_notes = vec![
+            Note {
+                id: Uuid::new_v4().to_string(),
+                title: "水墨清笺 · 欢迎使用 BQ".into(),
+                content: "> 纸短情长，随手记取灵感与要事。\n\n- [ ] 体验 **水墨丹青** 的「素笺 / 松烟」与远山疏竹水印\n- [ ] 尝试双击标题栏「卷帘折叠」与 `Ctrl + 滚轮` 调透明度\n- [ ] 点击右上角 **朱砂「钉」印** 置顶便签，或开启「鼠标穿透」当桌面贴纸\n- [x] 所有数据已保存在同级 `./data/` 目录，U 盘拷走即带走".into(),
+                skin: SkinId::InkWash,
+                paper_color: "yellow".into(),
+                ink_variant: "xuan".into(),
+                ink_watermark: "mountain".into(),
+                tags: vec!["欢迎".into(), "水墨".into()],
+                pinned: true,
+                locked: false,
+                is_unlocked: true,
+                collapsed: false,
+                click_through: false,
+                edge_dock: "none".into(),
+                opacity: 0.97,
+                bounds: NoteBounds {
+                    x: 120.0,
+                    y: 90.0,
+                    w: 360.0,
+                    h: 410.0,
+                },
+                archived: false,
+                deleted: false,
+                file_path: String::new(),
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            },
+            Note {
+                id: Uuid::new_v4().to_string(),
+                title: "今日待办清单".into(),
+                content: "所有便签里的 `- [ ]` 任务会自动汇总到管理中心的「待办汇总」面板：\n\n- [ ] 整理本周工作重点\n- [ ] 回复重要邮件并确认日程\n- [ ] 试试便签顶部的 **番茄钟** 开启 25 分钟专注\n- [x] 勾选任务可直接双向同步回本地 `.md` 文件".into(),
+                skin: SkinId::ClassicPaper,
+                paper_color: "yellow".into(),
+                ink_variant: "xuan".into(),
+                ink_watermark: "none".into(),
+                tags: vec!["待办".into(), "工作".into()],
+                pinned: false,
+                locked: false,
+                is_unlocked: true,
+                collapsed: false,
+                click_through: false,
+                edge_dock: "none".into(),
+                opacity: 0.98,
+                bounds: NoteBounds {
+                    x: 510.0,
+                    y: 110.0,
+                    w: 330.0,
+                    h: 360.0,
+                },
+                archived: false,
+                deleted: false,
+                file_path: String::new(),
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            },
+            Note {
+                id: Uuid::new_v4().to_string(),
+                title: "快捷键与效率速查".into(),
+                content: "```text\nAlt+Shift+N  新建桌面便签\nAlt+Shift+F  全局秒搜 / 管理中心\nAlt+Shift+A  轻量截图并贴图到桌面\nAlt+Shift+V  剪贴板历史 → 一键转便签\nAlt+Shift+Q  老板键（瞬间隐藏/恢复全部）\nAlt+Shift+T  解除所有便签鼠标穿透\n```\n\n- [ ] 可在设置中随时自定义快捷键或开启单签密码锁".into(),
+                skin: SkinId::MidnightDark,
+                paper_color: "ivory".into(),
+                ink_variant: "songyan".into(),
+                ink_watermark: "none".into(),
+                tags: vec!["效率".into(), "快捷键".into()],
+                pinned: false,
+                locked: false,
+                is_unlocked: true,
+                collapsed: false,
+                click_through: false,
+                edge_dock: "none".into(),
+                opacity: 0.96,
+                bounds: NoteBounds {
+                    x: 870.0,
+                    y: 130.0,
+                    w: 350.0,
+                    h: 340.0,
+                },
+                archived: false,
+                deleted: false,
+                file_path: String::new(),
+                created_at: now.clone(),
+                updated_at: now,
+            },
+        ];
+
+        for note in starter_notes {
+            self.write_and_index_note(note, true)?;
+        }
+        Ok(())
+    }
+
+    pub fn create_note(&mut self, skin: Option<SkinId>, title: Option<String>, content: Option<String>) -> Result<Note, String> {
+        let cfg = self.load_config();
+        let now = Utc::now().to_rfc3339();
+        let existing_count = self.list_notes(false)?.len() as f64;
+        let offset = (existing_count % 8.0) * 28.0;
+        let note = Note {
+            id: Uuid::new_v4().to_string(),
+            title: title.unwrap_or_else(|| "新建便签".into()),
+            content: content.unwrap_or_default(),
+            skin: skin.unwrap_or(cfg.default_skin),
+            paper_color: cfg.default_paper_color,
+            ink_variant: cfg.default_ink_variant,
+            ink_watermark: cfg.default_ink_watermark,
+            tags: Vec::new(),
+            pinned: false,
+            locked: false,
+            is_unlocked: true,
+            collapsed: false,
+            click_through: false,
+            edge_dock: "none".into(),
+            opacity: 0.98,
+            bounds: NoteBounds {
+                x: 160.0 + offset,
+                y: 110.0 + offset,
+                w: 340.0,
+                h: 390.0,
+            },
+            archived: false,
+            deleted: false,
+            file_path: String::new(),
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        self.write_and_index_note(note, true)
+    }
+
+    pub fn list_notes(&self, include_deleted: bool) -> Result<Vec<Note>, String> {
+        let sql = if include_deleted {
+            "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta ORDER BY pinned DESC, updated_at DESC"
+        } else {
+            "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE deleted = 0 ORDER BY pinned DESC, updated_at DESC"
+        };
+
+        let mut stmt = self
+            .conn
+            .prepare(sql)
+            .map_err(|e| format!("SQL prepare failed: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| self.row_to_note(row))
+            .map_err(|e| format!("SQL query failed: {e}"))?;
+
+        let mut notes = Vec::new();
+        for item in rows.flatten() {
+            notes.push(self.present_note(item));
+        }
+        Ok(notes)
+    }
+
+    pub fn get_note(&self, id: &str) -> Result<Option<Note>, String> {
+        let note = self
+            .conn
+            .query_row(
+                "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE id = ?1",
+                params![id],
+                |row| self.row_to_note(row),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to load note: {e}"))?;
+
+        Ok(note.map(|n| self.present_note(n)))
+    }
+
+    pub fn update_note(&mut self, payload: NoteUpdatePayload) -> Result<Note, String> {
+        let mut note = self
+            .get_raw_note(&payload.id)?
+            .ok_or_else(|| format!("Note not found: {}", payload.id))?;
+
+        let content_changed = payload.content.is_some();
+        if let Some(title) = payload.title {
+            note.title = title;
+        }
+        if let Some(new_content) = payload.content {
+            if note.locked {
+                if let Some(pass) = self.unlocked_passwords.get(&note.id) {
+                    note.content = encrypt_content(&new_content, pass)?;
+                } else {
+                    return Err("便签已锁定，请先输入密码解锁后再编辑".into());
+                }
+            } else {
+                note.content = new_content;
+            }
+        }
+        if let Some(skin) = payload.skin {
+            note.skin = skin;
+        }
+        if let Some(paper_color) = payload.paper_color {
+            note.paper_color = paper_color;
+        }
+        if let Some(ink_variant) = payload.ink_variant {
+            note.ink_variant = ink_variant;
+        }
+        if let Some(ink_watermark) = payload.ink_watermark {
+            note.ink_watermark = ink_watermark;
+        }
+        if let Some(tags) = payload.tags {
+            note.tags = tags;
+        }
+        if let Some(pinned) = payload.pinned {
+            note.pinned = pinned;
+        }
+        if let Some(collapsed) = payload.collapsed {
+            note.collapsed = collapsed;
+        }
+        if let Some(click_through) = payload.click_through {
+            note.click_through = click_through;
+        }
+        if let Some(edge_dock) = payload.edge_dock {
+            note.edge_dock = edge_dock;
+        }
+        if let Some(opacity) = payload.opacity {
+            note.opacity = opacity.clamp(0.25, 1.0);
+        }
+        if let Some(bounds) = payload.bounds {
+            note.bounds = bounds;
+        }
+        if let Some(archived) = payload.archived {
+            note.archived = archived;
+        }
+        note.updated_at = Utc::now().to_rfc3339();
+
+        let saved = self.write_and_index_note(note, content_changed)?;
+        Ok(self.present_note(saved))
+    }
+
+    pub fn soft_delete_note(&mut self, id: &str) -> Result<(), String> {
+        let mut note = self
+            .get_raw_note(id)?
+            .ok_or_else(|| format!("Note not found: {id}"))?;
+        let old_path = PathBuf::from(&note.file_path);
+        let filename = old_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| safe_note_filename(&note.title, &note.id));
+        let trash_path = self.paths.trash_dir.join(filename);
+        if old_path.exists() {
+            fs::rename(&old_path, &trash_path).or_else(|_| {
+                fs::copy(&old_path, &trash_path).and_then(|_| fs::remove_file(&old_path))
+            }).map_err(|e| format!("Failed to move note to trash: {e}"))?;
+        }
+        note.deleted = true;
+        note.file_path = trash_path.to_string_lossy().to_string();
+        note.updated_at = Utc::now().to_rfc3339();
+        let raw = serialize_note_markdown(&note)?;
+        let hash = content_hash(&raw);
+        self.upsert_note_in_db(&note, &hash)?;
+        let _ = self
+            .conn
+            .execute("DELETE FROM todos_index WHERE note_id = ?1", params![id]);
+        Ok(())
+    }
+
+    pub fn restore_note(&mut self, id: &str) -> Result<Note, String> {
+        let mut note = self
+            .get_raw_note(id)?
+            .ok_or_else(|| format!("Note not found: {id}"))?;
+        let old_path = PathBuf::from(&note.file_path);
+        let filename = safe_note_filename(&note.title, &note.id);
+        let active_path = self.paths.notes_dir.join(filename);
+        if old_path.exists() {
+            fs::rename(&old_path, &active_path).or_else(|_| {
+                fs::copy(&old_path, &active_path).and_then(|_| fs::remove_file(&old_path))
+            }).map_err(|e| format!("Failed to restore note: {e}"))?;
+        }
+        note.deleted = false;
+        note.file_path = active_path.to_string_lossy().to_string();
+        note.updated_at = Utc::now().to_rfc3339();
+        let saved = self.write_and_index_note(note, false)?;
+        Ok(self.present_note(saved))
+    }
+
+    pub fn permanent_delete_note(&mut self, id: &str) -> Result<(), String> {
+        if let Some(note) = self.get_raw_note(id)? {
+            let path = PathBuf::from(&note.file_path);
+            if path.exists() {
+                let _ = fs::remove_file(path);
+            }
+        }
+        self.unlocked_passwords.remove(id);
+        self.conn
+            .execute("DELETE FROM notes_meta WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        self.conn
+            .execute("DELETE FROM notes_fts WHERE note_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        self.conn
+            .execute("DELETE FROM todos_index WHERE note_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        self.conn
+            .execute("DELETE FROM note_revisions WHERE note_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        self.conn
+            .execute("DELETE FROM reminders WHERE note_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn empty_trash(&mut self) -> Result<usize, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM notes_meta WHERE deleted = 1")
+            .map_err(|e| e.to_string())?;
+        let ids: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        drop(stmt);
+        let count = ids.len();
+        for id in ids {
+            self.permanent_delete_note(&id)?;
+        }
+        Ok(count)
+    }
+
+    /// Searches notes via SQLite FTS5 trigram index for 3+ char queries and LIKE fallback for 1-2 char CJK terms.
+    pub fn search_notes(&self, query: &str) -> Result<Vec<Note>, String> {
+        let q = query.trim();
+        if q.is_empty() {
+            return self.list_notes(false);
+        }
+
+        let char_count = q.chars().count();
+        let ids: Vec<String> = if char_count >= 3 {
+            let escaped = q.replace('"', "\"\"");
+            let match_expr = format!("\"{escaped}\"");
+            let mut stmt = self
+                .conn
+                .prepare("SELECT note_id FROM notes_fts WHERE notes_fts MATCH ?1")
+                .map_err(|e| e.to_string())?;
+            let collected: Vec<String> = stmt
+                .query_map(params![match_expr], |r| r.get(0))
+                .map_err(|e| e.to_string())?
+                .flatten()
+                .collect();
+            collected
+        } else {
+            let pattern = format!("%{q}%");
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT id FROM notes_meta WHERE deleted = 0 AND (title LIKE ?1 OR content LIKE ?1 OR tags_json LIKE ?1)",
+                )
+                .map_err(|e| e.to_string())?;
+            let collected: Vec<String> = stmt
+                .query_map(params![pattern], |r| r.get(0))
+                .map_err(|e| e.to_string())?
+                .flatten()
+                .collect();
+            collected
+        };
+
+        let mut results = Vec::new();
+        for id in ids {
+            if let Some(note) = self.get_note(&id)? {
+                if !note.deleted {
+                    results.push(note);
+                }
+            }
+        }
+        Ok(results)
+    }
+
+    pub fn list_todos(&self) -> Result<Vec<TodoItem>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT note_id, note_title, line_number, text, checked, skin, updated_at FROM todos_index ORDER BY checked ASC, updated_at DESC, line_number ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let skin_str: String = row.get(5)?;
+                Ok(TodoItem {
+                    note_id: row.get(0)?,
+                    note_title: row.get(1)?,
+                    line_number: row.get::<_, i64>(2)? as usize,
+                    text: row.get(3)?,
+                    checked: row.get::<_, i64>(4)? != 0,
+                    skin: SkinId::from_str_lossy(&skin_str),
+                    updated_at: row.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn toggle_todo(&mut self, note_id: &str, line_number: usize, checked: bool) -> Result<Note, String> {
+        let note = self
+            .get_note(note_id)?
+            .ok_or_else(|| format!("Note not found: {note_id}"))?;
+        if note.locked && !note.is_unlocked {
+            return Err("该便签已上锁，请先解锁".into());
+        }
+        let updated_content = toggle_todo_line(&note.content, line_number, checked);
+        self.update_note(NoteUpdatePayload {
+            id: note_id.to_string(),
+            title: None,
+            content: Some(updated_content),
+            skin: None,
+            paper_color: None,
+            ink_variant: None,
+            ink_watermark: None,
+            tags: None,
+            pinned: None,
+            collapsed: None,
+            click_through: None,
+            edge_dock: None,
+            opacity: None,
+            bounds: None,
+            archived: None,
+        })
+    }
+
+    pub fn list_revisions(&self, note_id: &str) -> Result<Vec<NoteRevision>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, note_id, title, content, created_at FROM note_revisions WHERE note_id = ?1 ORDER BY id DESC LIMIT 50",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![note_id], |row| {
+                Ok(NoteRevision {
+                    id: row.get(0)?,
+                    note_id: row.get(1)?,
+                    title: row.get(2)?,
+                    content: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn restore_revision(&mut self, note_id: &str, revision_id: i64) -> Result<Note, String> {
+        let rev: NoteRevision = self
+            .conn
+            .query_row(
+                "SELECT id, note_id, title, content, created_at FROM note_revisions WHERE id = ?1 AND note_id = ?2",
+                params![revision_id, note_id],
+                |row| {
+                    Ok(NoteRevision {
+                        id: row.get(0)?,
+                        note_id: row.get(1)?,
+                        title: row.get(2)?,
+                        content: row.get(3)?,
+                        created_at: row.get(4)?,
+                    })
+                },
+            )
+            .map_err(|_| "未找到指定的历史版本".to_string())?;
+
+        self.update_note(NoteUpdatePayload {
+            id: note_id.to_string(),
+            title: Some(rev.title),
+            content: Some(rev.content),
+            skin: None,
+            paper_color: None,
+            ink_variant: None,
+            ink_watermark: None,
+            tags: None,
+            pinned: None,
+            collapsed: None,
+            click_through: None,
+            edge_dock: None,
+            opacity: None,
+            bounds: None,
+            archived: None,
+        })
+    }
+
+    /// Locks a note using Argon2id + AES-256-GCM and immediately writes ciphertext to its `.md` file.
+    pub fn lock_note(&mut self, note_id: &str, password: &str) -> Result<Note, String> {
+        let mut note = self
+            .get_raw_note(note_id)?
+            .ok_or_else(|| format!("Note not found: {note_id}"))?;
+        if !note.locked {
+            note.content = encrypt_content(&note.content, password)?;
+            note.locked = true;
+            note.updated_at = Utc::now().to_rfc3339();
+            self.write_and_index_note(note.clone(), false)?;
+        }
+        self.unlocked_passwords.remove(note_id);
+        Ok(self.present_note(note))
+    }
+
+    /// Re-locks an already-encrypted note that was unlocked in memory during the current session.
+    pub fn relock_note(&mut self, note_id: &str) -> Result<Note, String> {
+        self.unlocked_passwords.remove(note_id);
+        self.get_note(note_id)?
+            .ok_or_else(|| format!("Note not found: {note_id}"))
+    }
+
+    /// Unlocks an encrypted note in memory for the current session without stripping disk encryption.
+    pub fn unlock_note(&mut self, note_id: &str, password: &str) -> Result<Note, String> {
+        let note = self
+            .get_raw_note(note_id)?
+            .ok_or_else(|| format!("Note not found: {note_id}"))?;
+        if !note.locked {
+            return Ok(self.present_note(note));
+        }
+        let plaintext = decrypt_content(&note.content, password)?;
+        self.unlocked_passwords
+            .insert(note_id.to_string(), password.to_string());
+        let mut presented = note;
+        presented.content = plaintext;
+        presented.is_unlocked = true;
+        Ok(presented)
+    }
+
+    /// Permanently removes encryption from a note after verifying its password.
+    pub fn remove_note_lock(&mut self, note_id: &str, password: &str) -> Result<Note, String> {
+        let mut note = self
+            .get_raw_note(note_id)?
+            .ok_or_else(|| format!("Note not found: {note_id}"))?;
+        if note.locked {
+            let plaintext = decrypt_content(&note.content, password)?;
+            note.content = plaintext;
+            note.locked = false;
+            note.updated_at = Utc::now().to_rfc3339();
+            self.unlocked_passwords.remove(note_id);
+            let saved = self.write_and_index_note(note, false)?;
+            return Ok(self.present_note(saved));
+        }
+        Ok(self.present_note(note))
+    }
+
+    /// Deduplicates and stores binary image bytes inside `./data/assets/`.
+    pub fn save_asset_bytes(&self, bytes: &[u8], ext: &str) -> Result<String, String> {
+        let mut hasher = Sha256::new();
+        hasher.update(bytes);
+        let hash = hex::encode(hasher.finalize());
+        let short = &hash[..20];
+        let clean_ext = ext.trim_start_matches('.').to_lowercase();
+        let ext_final = if clean_ext.is_empty() { "png" } else { &clean_ext };
+        let filename = format!("{short}.{ext_final}");
+        let full_path = self.paths.assets_dir.join(&filename);
+        if !full_path.exists() {
+            fs::write(&full_path, bytes)
+                .map_err(|e| format!("Failed to write asset image: {e}"))?;
+        }
+        Ok(format!("../assets/{filename}"))
+    }
+
+    pub fn resolve_asset_abs_path(&self, rel_or_name: &str) -> PathBuf {
+        let trimmed = rel_or_name
+            .trim_start_matches("../assets/")
+            .trim_start_matches("assets/");
+        self.paths.assets_dir.join(trimmed)
+    }
+
+    pub fn create_backup_zip(&self) -> Result<BackupInfo, String> {
+        let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+        let filename = format!("bq-backup-{ts}.zip");
+        let zip_path = self.paths.backups_dir.join(&filename);
+        let file = fs::File::create(&zip_path)
+            .map_err(|e| format!("Failed to create backup zip: {e}"))?;
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+
+        let add_dir = |zip: &mut zip::ZipWriter<fs::File>, dir: &Path, prefix: &str| -> Result<(), String> {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return Ok(());
+            };
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                        let data = fs::read(&p).map_err(|e| e.to_string())?;
+                        zip.start_file(format!("{prefix}/{name}"), options)
+                            .map_err(|e| e.to_string())?;
+                        zip.write_all(&data).map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            Ok(())
+        };
+
+        add_dir(&mut zip, &self.paths.notes_dir, "notes")?;
+        add_dir(&mut zip, &self.paths.assets_dir, "assets")?;
+        if self.paths.config_path.exists() {
+            let cfg_bytes = fs::read(&self.paths.config_path).map_err(|e| e.to_string())?;
+            zip.start_file("config.json", options)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(&cfg_bytes).map_err(|e| e.to_string())?;
+        }
+        zip.finish().map_err(|e| e.to_string())?;
+
+        // Retain the 10 most recent backups to keep portable folder lean.
+        let mut backups = self.list_backups();
+        if backups.len() > 10 {
+            for old in backups.drain(10..) {
+                let _ = fs::remove_file(&old.path);
+            }
+        }
+
+        let meta = fs::metadata(&zip_path).map_err(|e| e.to_string())?;
+        Ok(BackupInfo {
+            filename,
+            path: zip_path.to_string_lossy().to_string(),
+            size_bytes: meta.len(),
+            created_at: Utc::now().to_rfc3339(),
+        })
+    }
+
+    pub fn list_backups(&self) -> Vec<BackupInfo> {
+        let mut list = Vec::new();
+        let Ok(entries) = fs::read_dir(&self.paths.backups_dir) else {
+            return list;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("zip") {
+                continue;
+            }
+            if let Ok(meta) = fs::metadata(&p) {
+                let modified: DateTime<Utc> = meta
+                    .modified()
+                    .map(DateTime::<Utc>::from)
+                    .unwrap_or_else(|_| Utc::now());
+                list.push(BackupInfo {
+                    filename: p
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    path: p.to_string_lossy().to_string(),
+                    size_bytes: meta.len(),
+                    created_at: modified.to_rfc3339(),
+                });
+            }
+        }
+        list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        list
+    }
+
+    // ---- Reminders ----
+    pub fn list_reminders(&self) -> Result<Vec<Reminder>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, note_id, note_title, fire_at, repeat_rule, enabled, last_fired_at FROM reminders ORDER BY fire_at ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(Reminder {
+                    id: r.get(0)?,
+                    note_id: r.get(1)?,
+                    note_title: r.get(2)?,
+                    fire_at: r.get(3)?,
+                    repeat_rule: r.get(4)?,
+                    enabled: r.get::<_, i64>(5)? != 0,
+                    last_fired_at: r.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn upsert_reminder(&mut self, mut reminder: Reminder) -> Result<Reminder, String> {
+        if reminder.id.is_empty() {
+            reminder.id = Uuid::new_v4().to_string();
+        }
+        self.conn
+            .execute(
+                "INSERT INTO reminders (id, note_id, note_title, fire_at, repeat_rule, enabled, last_fired_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                   note_title = excluded.note_title,
+                   fire_at = excluded.fire_at,
+                   repeat_rule = excluded.repeat_rule,
+                   enabled = excluded.enabled,
+                   last_fired_at = excluded.last_fired_at",
+                params![
+                    &reminder.id,
+                    &reminder.note_id,
+                    &reminder.note_title,
+                    &reminder.fire_at,
+                    &reminder.repeat_rule,
+                    if reminder.enabled { 1 } else { 0 },
+                    &reminder.last_fired_at,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(reminder)
+    }
+
+    pub fn delete_reminder(&mut self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM reminders WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn pop_due_reminders(&mut self) -> Result<Vec<Reminder>, String> {
+        let now = Utc::now();
+        let all = self.list_reminders()?;
+        let mut fired = Vec::new();
+
+        for mut rem in all {
+            if !rem.enabled {
+                continue;
+            }
+            let Ok(fire_dt) = DateTime::parse_from_rfc3339(&rem.fire_at) else {
+                continue;
+            };
+            if fire_dt.with_timezone(&Utc) <= now {
+                fired.push(rem.clone());
+                rem.last_fired_at = Some(now.to_rfc3339());
+                match rem.repeat_rule.as_str() {
+                    "daily" => {
+                        let next = fire_dt + Duration::days(1);
+                        rem.fire_at = next.to_rfc3339();
+                    }
+                    "weekdays" => {
+                        let mut next = fire_dt + Duration::days(1);
+                        while matches!(next.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun)
+                        {
+                            next += Duration::days(1);
+                        }
+                        rem.fire_at = next.to_rfc3339();
+                    }
+                    "weekly" => {
+                        let next = fire_dt + Duration::days(7);
+                        rem.fire_at = next.to_rfc3339();
+                    }
+                    _ => {
+                        rem.enabled = false;
+                    }
+                }
+                self.upsert_reminder(rem)?;
+            }
+        }
+        Ok(fired)
+    }
+
+    // ---- Clipboard History ----
+    pub fn list_clipboard(&self) -> Result<Vec<ClipboardItem>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, kind, content, preview, asset_path, pinned, created_at FROM clipboard_history ORDER BY pinned DESC, created_at DESC LIMIT 120",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(ClipboardItem {
+                    id: r.get(0)?,
+                    kind: r.get(1)?,
+                    content: r.get(2)?,
+                    preview: r.get(3)?,
+                    asset_path: r.get(4)?,
+                    pinned: r.get::<_, i64>(5)? != 0,
+                    created_at: r.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn add_clipboard_text(&mut self, text: &str, max_items: usize) -> Result<Option<ClipboardItem>, String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let hash = content_hash(&format!("text:{text}"));
+        let now = Utc::now().to_rfc3339();
+        let preview: String = trimmed.chars().take(180).collect();
+        let id = Uuid::new_v4().to_string();
+
+        self.conn
+            .execute(
+                "INSERT INTO clipboard_history (id, kind, content, preview, asset_path, content_hash, pinned, created_at)
+                 VALUES (?1, 'text', ?2, ?3, NULL, ?4, 0, ?5)
+                 ON CONFLICT(content_hash) DO UPDATE SET created_at = excluded.created_at",
+                params![&id, text, &preview, &hash, &now],
+            )
+            .map_err(|e| e.to_string())?;
+
+        self.prune_clipboard(max_items);
+        Ok(Some(ClipboardItem {
+            id,
+            kind: "text".into(),
+            content: text.to_string(),
+            preview,
+            asset_path: None,
+            pinned: false,
+            created_at: now,
+        }))
+    }
+
+    pub fn add_clipboard_image(&mut self, png_bytes: &[u8], max_items: usize) -> Result<Option<ClipboardItem>, String> {
+        let rel = self.save_asset_bytes(png_bytes, "png")?;
+        let hash = content_hash(&format!("img:{rel}"));
+        let now = Utc::now().to_rfc3339();
+        let id = Uuid::new_v4().to_string();
+        let md_img = format!("![]({rel})");
+
+        self.conn
+            .execute(
+                "INSERT INTO clipboard_history (id, kind, content, preview, asset_path, content_hash, pinned, created_at)
+                 VALUES (?1, 'image', ?2, '[图片剪贴板]', ?3, ?4, 0, ?5)
+                 ON CONFLICT(content_hash) DO UPDATE SET created_at = excluded.created_at",
+                params![&id, &md_img, &rel, &hash, &now],
+            )
+            .map_err(|e| e.to_string())?;
+
+        self.prune_clipboard(max_items);
+        Ok(Some(ClipboardItem {
+            id,
+            kind: "image".into(),
+            content: md_img,
+            preview: "[图片剪贴板]".into(),
+            asset_path: Some(rel),
+            pinned: false,
+            created_at: now,
+        }))
+    }
+
+    pub fn delete_clipboard_item(&mut self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM clipboard_history WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn clear_clipboard(&mut self) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM clipboard_history WHERE pinned = 0", [])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn prune_clipboard(&self, max_items: usize) {
+        let limit = max_items.max(20) as i64;
+        let _ = self.conn.execute(
+            "DELETE FROM clipboard_history WHERE pinned = 0 AND id NOT IN (SELECT id FROM clipboard_history ORDER BY pinned DESC, created_at DESC LIMIT ?1)",
+            params![limit],
+        );
+    }
+
+    // ---- Internal Helpers ----
+    fn get_raw_note(&self, id: &str) -> Result<Option<Note>, String> {
+        self.conn
+            .query_row(
+                "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE id = ?1",
+                params![id],
+                |row| self.row_to_note(row),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    fn row_to_note(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
+        let skin_str: String = row.get(3)?;
+        let tags_json: String = row.get(7)?;
+        let bounds_json: String = row.get(14)?;
+        let locked = row.get::<_, i64>(9)? != 0;
+        Ok(Note {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            content: row.get(2)?,
+            skin: SkinId::from_str_lossy(&skin_str),
+            paper_color: row.get(4)?,
+            ink_variant: row.get(5)?,
+            ink_watermark: row.get(6)?,
+            tags: serde_json::from_str(&tags_json).unwrap_or_default(),
+            pinned: row.get::<_, i64>(8)? != 0,
+            locked,
+            is_unlocked: !locked,
+            collapsed: row.get::<_, i64>(10)? != 0,
+            click_through: row.get::<_, i64>(11)? != 0,
+            edge_dock: row.get(12)?,
+            opacity: row.get(13)?,
+            bounds: serde_json::from_str(&bounds_json).unwrap_or_default(),
+            archived: row.get::<_, i64>(15)? != 0,
+            deleted: row.get::<_, i64>(16)? != 0,
+            file_path: row.get(17)?,
+            created_at: row.get(18)?,
+            updated_at: row.get(19)?,
+        })
+    }
+
+    /// Decrypts content in-memory if the note is unlocked in the current session,
+    /// otherwise hides ciphertext from UI display.
+    fn present_note(&self, mut note: Note) -> Note {
+        if note.locked {
+            if let Some(pass) = self.unlocked_passwords.get(&note.id) {
+                if let Ok(plain) = decrypt_content(&note.content, pass) {
+                    note.content = plain;
+                    note.is_unlocked = true;
+                    return note;
+                }
+            }
+            note.is_unlocked = false;
+            if is_encrypted_block(&note.content) {
+                note.content = String::new();
+            }
+        } else {
+            note.is_unlocked = true;
+        }
+        note
+    }
+
+    fn write_and_index_note(&mut self, mut note: Note, record_revision: bool) -> Result<Note, String> {
+        let dir = if note.deleted {
+            &self.paths.trash_dir
+        } else {
+            &self.paths.notes_dir
+        };
+        let desired_path = dir.join(safe_note_filename(&note.title, &note.id));
+        let old_path = if note.file_path.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(&note.file_path))
+        };
+
+        // Rename file on disk cleanly if title changed
+        if let Some(ref prev) = old_path {
+            if prev != &desired_path && prev.exists() {
+                let _ = fs::remove_file(prev);
+            }
+        }
+        note.file_path = desired_path.to_string_lossy().to_string();
+
+        let markdown_raw = serialize_note_markdown(&note)?;
+        let hash = content_hash(&markdown_raw);
+
+        // Atomic write via temporary sibling file
+        let tmp_path = desired_path.with_extension("md.tmp");
+        fs::write(&tmp_path, &markdown_raw)
+            .map_err(|e| format!("Failed to write note file: {e}"))?;
+        fs::rename(&tmp_path, &desired_path)
+            .or_else(|_| fs::copy(&tmp_path, &desired_path).map(|_| ()).and_then(|_| fs::remove_file(&tmp_path)))
+            .map_err(|e| format!("Failed to finalize note file: {e}"))?;
+
+        self.known_hashes.insert(note.file_path.clone(), hash.clone());
+        self.upsert_note_in_db(&note, &hash)?;
+
+        if record_revision && !note.locked {
+            self.maybe_record_revision(&note)?;
+        }
+        Ok(note)
+    }
+
+    fn upsert_note_in_db(&self, note: &Note, hash: &str) -> Result<(), String> {
+        let tags_json = serde_json::to_string(&note.tags).unwrap_or_else(|_| "[]".into());
+        let bounds_json = serde_json::to_string(&note.bounds).unwrap_or_else(|_| "{}".into());
+
+        self.conn
+            .execute(
+                "INSERT INTO notes_meta (
+                    id, title, content, skin, paper_color, ink_variant, ink_watermark,
+                    tags_json, pinned, locked, collapsed, click_through, edge_dock,
+                    opacity, bounds_json, archived, deleted, file_path, content_hash,
+                    created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+                 ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    content = excluded.content,
+                    skin = excluded.skin,
+                    paper_color = excluded.paper_color,
+                    ink_variant = excluded.ink_variant,
+                    ink_watermark = excluded.ink_watermark,
+                    tags_json = excluded.tags_json,
+                    pinned = excluded.pinned,
+                    locked = excluded.locked,
+                    collapsed = excluded.collapsed,
+                    click_through = excluded.click_through,
+                    edge_dock = excluded.edge_dock,
+                    opacity = excluded.opacity,
+                    bounds_json = excluded.bounds_json,
+                    archived = excluded.archived,
+                    deleted = excluded.deleted,
+                    file_path = excluded.file_path,
+                    content_hash = excluded.content_hash,
+                    updated_at = excluded.updated_at",
+                params![
+                    &note.id,
+                    &note.title,
+                    &note.content,
+                    note.skin.as_str(),
+                    &note.paper_color,
+                    &note.ink_variant,
+                    &note.ink_watermark,
+                    &tags_json,
+                    if note.pinned { 1 } else { 0 },
+                    if note.locked { 1 } else { 0 },
+                    if note.collapsed { 1 } else { 0 },
+                    if note.click_through { 1 } else { 0 },
+                    &note.edge_dock,
+                    note.opacity,
+                    &bounds_json,
+                    if note.archived { 1 } else { 0 },
+                    if note.deleted { 1 } else { 0 },
+                    &note.file_path,
+                    hash,
+                    &note.created_at,
+                    &note.updated_at,
+                ],
+            )
+            .map_err(|e| format!("Failed to upsert note_meta: {e}"))?;
+
+        // Update FTS5 index (omit plaintext body if locked)
+        let _ = self
+            .conn
+            .execute("DELETE FROM notes_fts WHERE note_id = ?1", params![&note.id]);
+        if !note.deleted {
+            let fts_body = if note.locked { "" } else { note.content.as_str() };
+            let tags_joined = note.tags.join(" ");
+            let _ = self.conn.execute(
+                "INSERT INTO notes_fts (note_id, title, tags, content) VALUES (?1, ?2, ?3, ?4)",
+                params![&note.id, &note.title, &tags_joined, fts_body],
+            );
+        }
+
+        // Rebuild todos_index for this note
+        let _ = self
+            .conn
+            .execute("DELETE FROM todos_index WHERE note_id = ?1", params![&note.id]);
+        if !note.deleted && !note.locked {
+            let mut present = note.clone();
+            present.is_unlocked = true;
+            for todo in extract_todos(&present) {
+                let _ = self.conn.execute(
+                    "INSERT INTO todos_index (note_id, note_title, line_number, text, checked, skin, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        &todo.note_id,
+                        &todo.note_title,
+                        todo.line_number as i64,
+                        &todo.text,
+                        if todo.checked { 1 } else { 0 },
+                        todo.skin.as_str(),
+                        &todo.updated_at,
+                    ],
+                );
+            }
+        }
+
+        Ok(())
+    }
+
+    fn maybe_record_revision(&self, note: &Note) -> Result<(), String> {
+        let body_hash = content_hash(&format!("{}\n{}", note.title, note.content));
+        let last_hash: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT content_hash FROM note_revisions WHERE note_id = ?1 ORDER BY id DESC LIMIT 1",
+                params![&note.id],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap_or(None);
+
+        if last_hash.as_deref() == Some(body_hash.as_str()) {
+            return Ok(());
+        }
+
+        self.conn
+            .execute(
+                "INSERT INTO note_revisions (note_id, title, content, content_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![&note.id, &note.title, &note.content, &body_hash, Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| e.to_string())?;
+
+        // Keep latest 50 snapshots per note
+        let _ = self.conn.execute(
+            "DELETE FROM note_revisions WHERE note_id = ?1 AND id NOT IN (SELECT id FROM note_revisions WHERE note_id = ?1 ORDER BY id DESC LIMIT 50)",
+            params![&note.id],
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn hybrid_storage_full_lifecycle() {
+        let tmp = tempdir().unwrap();
+        let mut engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+
+        // Starter notes seeded
+        let notes = engine.list_notes(false).unwrap();
+        assert_eq!(notes.len(), 3);
+
+        // Create a Chinese Ink Wash note with todos
+        let created = engine
+            .create_note(
+                Some(SkinId::InkWash),
+                Some("山水诗笺".into()),
+                Some("采菊东篱下\n- [ ] 购买宣纸\n- [ ] 临摹兰亭序".into()),
+            )
+            .unwrap();
+        assert!(Path::new(&created.file_path).exists());
+
+        // CJK search (2-char & 3+ char FTS5)
+        let found2 = engine.search_notes("宣纸").unwrap();
+        assert!(found2.iter().any(|n| n.id == created.id));
+        let found4 = engine.search_notes("采菊东篱").unwrap();
+        assert!(found4.iter().any(|n| n.id == created.id));
+
+        // Todo aggregation & toggle write-back to .md
+        let todos = engine.list_todos().unwrap();
+        let target = todos.iter().find(|t| t.text == "购买宣纸").unwrap();
+        let toggled = engine
+            .toggle_todo(&target.note_id, target.line_number, true)
+            .unwrap();
+        assert!(toggled.content.contains("- [x] 购买宣纸"));
+        let disk_md = fs::read_to_string(&toggled.file_path).unwrap();
+        assert!(disk_md.contains("- [x] 购买宣纸"));
+
+        // Revision history & restore
+        let revs = engine.list_revisions(&created.id).unwrap();
+        assert!(revs.len() >= 2);
+        let oldest = revs.last().unwrap();
+        let restored = engine.restore_revision(&created.id, oldest.id).unwrap();
+        assert!(restored.content.contains("- [ ] 购买宣纸"));
+
+        // Encrypt / unlock / remove lock
+        let locked = engine.lock_note(&created.id, "ink-2026").unwrap();
+        assert!(locked.locked);
+        assert!(!locked.is_unlocked);
+        let disk_locked = fs::read_to_string(&locked.file_path).unwrap();
+        assert!(disk_locked.contains("BQ-ENCRYPTED-V1"));
+        assert!(!disk_locked.contains("采菊东篱下"));
+
+        assert!(engine.unlock_note(&created.id, "bad").is_err());
+        let unlocked = engine.unlock_note(&created.id, "ink-2026").unwrap();
+        assert!(unlocked.is_unlocked);
+        assert!(unlocked.content.contains("采菊东篱下"));
+
+        // Backup zip creation
+        let backup = engine.create_backup_zip().unwrap();
+        assert!(Path::new(&backup.path).exists());
+        assert!(backup.size_bytes > 0);
+
+        // Soft delete & restore
+        engine.soft_delete_note(&created.id).unwrap();
+        assert!(engine.list_notes(false).unwrap().iter().all(|n| n.id != created.id));
+        engine.restore_note(&created.id).unwrap();
+        assert!(engine.list_notes(false).unwrap().iter().any(|n| n.id == created.id));
+    }
+}

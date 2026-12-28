@@ -1,0 +1,282 @@
+pub mod capture;
+pub mod clipboard;
+pub mod commands;
+pub mod crypto;
+pub mod markdown;
+pub mod models;
+pub mod portable;
+pub mod reminder;
+pub mod storage;
+pub mod watcher;
+pub mod win32;
+pub mod windows;
+
+use capture::PendingCapture;
+use models::SkinId;
+use std::sync::{Arc, Mutex};
+use storage::StorageEngine;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use windows::{
+    open_or_focus_clipboard, open_or_focus_hub, open_or_focus_note_window, start_screen_capture,
+    toggle_all_notes, toggle_boss_key, unlock_all_click_through, AppState,
+};
+
+fn register_shortcuts(app: &tauri::AppHandle, state: &AppState) {
+    let cfg = match state.storage.lock() {
+        Ok(g) => g.load_config(),
+        Err(_) => return,
+    };
+
+    let pairs: Vec<(String, &'static str)> = vec![
+        (cfg.shortcuts.new_note, "new_note"),
+        (cfg.shortcuts.toggle_all, "toggle_all"),
+        (cfg.shortcuts.quick_search, "quick_search"),
+        (cfg.shortcuts.boss_key, "boss_key"),
+        (cfg.shortcuts.capture_pin, "capture_pin"),
+        (cfg.shortcuts.clipboard_panel, "clipboard_panel"),
+        (cfg.shortcuts.unlock_click_through, "unlock_click_through"),
+    ];
+
+    for (shortcut_str, action) in pairs {
+        if shortcut_str.trim().is_empty() {
+            continue;
+        }
+        let action_name = action;
+        let _ = app
+            .global_shortcut()
+            .on_shortcut(shortcut_str.as_str(), move |app_handle, _shortcut, event| {
+                if event.state() != ShortcutState::Pressed {
+                    return;
+                }
+                let app_state = app_handle.state::<AppState>();
+                match action_name {
+                    "new_note" => {
+                        if let Ok(mut guard) = app_state.storage.lock() {
+                            if let Ok(note) = guard.create_note(None, None, None) {
+                                drop(guard);
+                                let _ = open_or_focus_note_window(app_handle, &note);
+                                let _ = app_handle.emit("bq://notes-changed", ());
+                            }
+                        }
+                    }
+                    "toggle_all" => {
+                        let _ = toggle_all_notes(app_handle, &app_state);
+                    }
+                    "quick_search" => {
+                        let _ = open_or_focus_hub(app_handle);
+                        let _ = app_handle.emit("bq://focus-search", ());
+                    }
+                    "boss_key" => {
+                        let _ = toggle_boss_key(app_handle, &app_state);
+                    }
+                    "capture_pin" => {
+                        let _ = start_screen_capture(app_handle, &app_state);
+                    }
+                    "clipboard_panel" => {
+                        let _ = open_or_focus_clipboard(app_handle);
+                    }
+                    "unlock_click_through" => {
+                        let _ = unlock_all_click_through(app_handle, &app_state);
+                    }
+                    _ => {}
+                }
+            });
+    }
+}
+
+fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let open_hub = MenuItem::with_id(app, "open_hub", "打开管理中心 / 全局搜索", true, None::<&str>)?;
+    let new_ink = MenuItem::with_id(app, "new_ink", "新建水墨丹青便签", true, None::<&str>)?;
+    let new_note = MenuItem::with_id(app, "new_note", "新建日常便签", true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let capture = MenuItem::with_id(app, "capture", "轻量截图贴图", true, None::<&str>)?;
+    let clipboard = MenuItem::with_id(app, "clipboard", "剪贴板历史", true, None::<&str>)?;
+    let unlock_ct = MenuItem::with_id(app, "unlock_ct", "解除全部鼠标穿透", true, None::<&str>)?;
+    let boss_key = MenuItem::with_id(app, "boss_key", "老板键（隐藏/恢复全部）", true, None::<&str>)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let backup = MenuItem::with_id(app, "backup", "立即便携备份 (.zip)", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "退出 BQ", true, None::<&str>)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &open_hub,
+            &new_ink,
+            &new_note,
+            &sep1,
+            &capture,
+            &clipboard,
+            &unlock_ct,
+            &boss_key,
+            &sep2,
+            &backup,
+            &quit,
+        ],
+    )?;
+
+    let mut builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .tooltip("BQ 便携便签")
+        .on_menu_event(|app_handle, event| {
+            let state = app_handle.state::<AppState>();
+            match event.id.as_ref() {
+                "open_hub" => {
+                    let _ = open_or_focus_hub(app_handle);
+                }
+                "new_ink" => {
+                    if let Ok(mut guard) = state.storage.lock() {
+                        if let Ok(note) = guard.create_note(Some(SkinId::InkWash), None, None) {
+                            drop(guard);
+                            let _ = open_or_focus_note_window(app_handle, &note);
+                            let _ = app_handle.emit("bq://notes-changed", ());
+                        }
+                    }
+                }
+                "new_note" => {
+                    if let Ok(mut guard) = state.storage.lock() {
+                        if let Ok(note) = guard.create_note(Some(SkinId::ClassicPaper), None, None)
+                        {
+                            drop(guard);
+                            let _ = open_or_focus_note_window(app_handle, &note);
+                            let _ = app_handle.emit("bq://notes-changed", ());
+                        }
+                    }
+                }
+                "capture" => {
+                    let _ = start_screen_capture(app_handle, &state);
+                }
+                "clipboard" => {
+                    let _ = open_or_focus_clipboard(app_handle);
+                }
+                "unlock_ct" => {
+                    let _ = unlock_all_click_through(app_handle, &state);
+                }
+                "boss_key" => {
+                    let _ = toggle_boss_key(app_handle, &state);
+                }
+                "backup" => {
+                    if let Ok(guard) = state.storage.lock() {
+                        let _ = guard.create_backup_zip();
+                    }
+                }
+                "quit" => {
+                    app_handle.exit(0);
+                }
+                _ => {}
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let _ = open_or_focus_hub(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let storage = StorageEngine::open(None).expect("Failed to initialize BQ portable storage");
+    let notes_dir = storage.paths.notes_dir.clone();
+    let storage_arc = Arc::new(Mutex::new(storage));
+
+    let app_state = AppState {
+        storage: Arc::clone(&storage_arc),
+        capture: Arc::new(Mutex::new(PendingCapture::default())),
+        boss_hidden_labels: Arc::new(Mutex::new(Vec::new())),
+        boss_active: Arc::new(Mutex::new(false)),
+        notes_visible: Arc::new(Mutex::new(true)),
+    };
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(app_state)
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let state = app.state::<AppState>();
+
+            if let Some(hub) = app.get_webview_window("hub") {
+                win32::apply_windows_window_polish(&hub);
+            }
+
+            let _ = setup_tray(app);
+            register_shortcuts(&handle, &state);
+
+            // Spawn background services: .md watcher, reminder ticker, clipboard monitor
+            watcher::spawn_notes_watcher(handle.clone(), Arc::clone(&storage_arc), notes_dir);
+            reminder::spawn_reminder_scheduler(handle.clone(), Arc::clone(&storage_arc));
+            clipboard::spawn_clipboard_monitor(handle.clone(), Arc::clone(&storage_arc));
+
+            // Restore pinned desktop notes on startup
+            if let Ok(guard) = storage_arc.lock() {
+                if let Ok(notes) = guard.list_notes(false) {
+                    for note in notes.into_iter().filter(|n| n.pinned && !n.archived) {
+                        let _ = open_or_focus_note_window(&handle, &note);
+                    }
+                }
+            }
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_notes,
+            commands::get_note,
+            commands::create_note,
+            commands::update_note,
+            commands::soft_delete_note,
+            commands::restore_note,
+            commands::permanent_delete_note,
+            commands::empty_trash,
+            commands::search_notes,
+            commands::open_note_window,
+            commands::open_hub_window,
+            commands::open_clipboard_panel,
+            commands::dock_note_window,
+            commands::trigger_boss_key,
+            commands::trigger_toggle_all_notes,
+            commands::unlock_click_through_all,
+            commands::list_todos,
+            commands::toggle_todo,
+            commands::list_revisions,
+            commands::restore_revision,
+            commands::lock_note,
+            commands::relock_note,
+            commands::unlock_note,
+            commands::remove_note_lock,
+            commands::save_pasted_image,
+            commands::read_asset_data_url,
+            commands::create_backup,
+            commands::list_backups,
+            commands::list_reminders,
+            commands::upsert_reminder,
+            commands::delete_reminder,
+            commands::list_clipboard,
+            commands::delete_clipboard_item,
+            commands::clear_clipboard,
+            commands::copy_text_to_clipboard,
+            commands::clipboard_item_to_note,
+            commands::start_capture_pin,
+            commands::get_pending_capture,
+            commands::finish_capture_pin,
+            commands::cancel_capture_pin,
+            commands::pin_image_to_note,
+            commands::get_config,
+            commands::save_config,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running BQ portable notes");
+}

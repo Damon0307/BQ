@@ -1,0 +1,78 @@
+name: Build Windows Portable BQ
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-portable:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies (Windows native optional deps)
+        run: npm install
+
+      - name: Run frontend tests & build
+        run: |
+          npm test
+          npm run build
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Windows portable executable (Tauri 2)
+        run: npx tauri build --no-bundle
+
+      - name: Package BQ-portable-win64.zip
+        shell: pwsh
+        run: |
+          $outDir = "release-portable/BQ"
+          New-Item -ItemType Directory -Force -Path "$outDir/data/fonts" | Out-Null
+          Copy-Item "src-tauri/target/release/BQ.exe" "$outDir/BQ.exe"
+          Set-Content -Path "$outDir/portable.flag" -Value "portable=true"
+          Copy-Item "README.md" "$outDir/使用说明.md"
+          Compress-Archive -Path "$outDir/*" -DestinationPath "BQ-portable-win64.zip" -Force
+
+      - name: Upload Windows Portable Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BQ-portable-win64
+          path: BQ-portable-win64.zip
+          retention-days: 30
+
+      - name: Publish latest portable release on main/master or tag
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'portable-latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && format('BQ {0} 便携版', github.ref_name) || 'BQ Windows 便携版 (最新构建)' }}
+          body: |
+            Windows 绿色便携包（解压后直接双击 `BQ.exe` 运行，全部数据存放在同级 `./data/` 目录）。
+
+            - 提交记录：`${{ github.sha }}`
+            - 内置 4 套皮肤：暖纸便利贴、极简雾白、暗夜护眼、**中国风水墨丹青**
+            - 完整功能：`.md` + SQLite FTS5 混合存储、跨便签待办汇总、历史版本回溯、定时提醒与番茄钟、鼠标穿透、单签加密锁与老板键、剪贴板转便签、轻量截图贴图。
+          files: BQ-portable-win64.zip
+          make_latest: true

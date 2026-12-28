@@ -1,0 +1,177 @@
+import React from "react";
+import { InkVariant, InkWatermark, PaperColor, SkinId } from "../types";
+
+interface SkinPickerProps {
+  skin: SkinId;
+  paperColor: string;
+  inkVariant: string;
+  inkWatermark: string;
+  onChange: (patch: {
+    skin?: SkinId;
+    paper_color?: PaperColor;
+    ink_variant?: InkVariant;
+    ink_watermark?: InkWatermark;
+  }) => void;
+}
+
+const SKINS: { id: SkinId; name: string; desc: string; swatch: string; border: string }[] = [
+  {
+    id: "classic-paper",
+    name: "暖纸便利贴",
+    desc: "经典柔彩",
+    swatch: "linear-gradient(135deg, #fff8cf 0%, #f8eb9f 100%)",
+    border: "#d4b54a",
+  },
+  {
+    id: "minimal-light",
+    name: "极简雾白",
+    desc: "Win11 雾面",
+    swatch: "linear-gradient(135deg, #ffffff 0%, #eef2f7 100%)",
+    border: "#cbd5e1",
+  },
+  {
+    id: "midnight-dark",
+    name: "暗夜护眼",
+    desc: "深灰低眩",
+    swatch: "linear-gradient(135deg, #272b33 0%, #191b1f 100%)",
+    border: "#475569",
+  },
+  {
+    id: "ink-wash",
+    name: "水墨丹青",
+    desc: "中国风宣纸",
+    swatch:
+      "radial-gradient(circle at 75% 75%, rgba(184,59,46,0.35) 0%, transparent 38%), linear-gradient(135deg, #f7f2e7 0%, #e5dcc9 100%)",
+    border: "#b83b2e",
+  },
+];
+
+const PAPER_COLORS: { id: PaperColor; label: string; color: string }[] = [
+  { id: "yellow", label: "鹅黄", color: "#fde88a" },
+  { id: "mint", label: "青柠", color: "#bfe8cf" },
+  { id: "sakura", label: "樱粉", color: "#f6cbd7" },
+  { id: "sky", label: "晴蓝", color: "#c4e0f8" },
+  { id: "ivory", label: "暖白", color: "#efe6d8" },
+];
+
+const INK_WATERMARKS: { id: InkWatermark; label: string }[] = [
+  { id: "mountain", label: "远山" },
+  { id: "bamboo", label: "疏竹" },
+  { id: "plum", label: "墨梅" },
+  { id: "none", label: "素纸" },
+];
+
+export const SkinPicker: React.FC<SkinPickerProps> = ({
+  skin,
+  paperColor,
+  inkVariant,
+  inkWatermark,
+  onChange,
+}) => {
+  return (
+    <div className="bq-no-drag space-y-3 text-xs">
+      <div>
+        <div className="mb-1.5 font-medium opacity-75">选择皮肤主题</div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {SKINS.map((s) => {
+            const active = skin === s.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => onChange({ skin: s.id })}
+                className="flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition cursor-pointer"
+                style={{
+                  borderColor: active ? "var(--bq-accent)" : "var(--bq-border)",
+                  background: active ? "var(--bq-accent-soft)" : "var(--bq-surface)",
+                }}
+              >
+                <span
+                  className="h-5 w-5 shrink-0 rounded-md border"
+                  style={{ background: s.swatch, borderColor: s.border }}
+                />
+                <span className="min-w-0 leading-tight">
+                  <span className="block truncate font-semibold">{s.name}</span>
+                  <span className="block truncate text-[10px] opacity-65">{s.desc}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {skin === "classic-paper" && (
+        <div>
+          <div className="mb-1.5 font-medium opacity-75">便签纸色</div>
+          <div className="flex items-center gap-2">
+            {PAPER_COLORS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                title={p.label}
+                onClick={() => onChange({ paper_color: p.id })}
+                className="h-6 w-6 rounded-full border-2 transition cursor-pointer"
+                style={{
+                  backgroundColor: p.color,
+                  borderColor: paperColor === p.id ? "var(--bq-accent)" : "rgba(0,0,0,0.14)",
+                  transform: paperColor === p.id ? "scale(1.12)" : "scale(1)",
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {skin === "ink-wash" && (
+        <div className="space-y-2.5">
+          <div>
+            <div className="mb-1.5 font-medium opacity-75">墨韵明暗</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {[
+                { id: "xuan" as InkVariant, label: "素笺 · 日间宣纸" },
+                { id: "songyan" as InkVariant, label: "松烟 · 夜间墨韵" },
+              ].map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => onChange({ ink_variant: v.id })}
+                  className="rounded-md border px-2 py-1 text-center transition cursor-pointer"
+                  style={{
+                    borderColor:
+                      inkVariant === v.id ? "var(--bq-accent)" : "var(--bq-border)",
+                    background:
+                      inkVariant === v.id ? "var(--bq-accent-soft)" : "var(--bq-surface)",
+                  }}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1.5 font-medium opacity-75">留白水墨意象</div>
+            <div className="grid grid-cols-4 gap-1">
+              {INK_WATERMARKS.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => onChange({ ink_watermark: w.id })}
+                  className="rounded-md border px-1.5 py-1 text-center transition cursor-pointer"
+                  style={{
+                    borderColor:
+                      inkWatermark === w.id ? "var(--bq-accent)" : "var(--bq-border)",
+                    background:
+                      inkWatermark === w.id ? "var(--bq-accent-soft)" : "var(--bq-surface)",
+                  }}
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
