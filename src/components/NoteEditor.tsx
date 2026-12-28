@@ -148,7 +148,7 @@ const CalcPill: React.FC<{ lineText: string }> = ({ lineText }) => {
 export const NoteEditor: React.FC<NoteEditorProps> = ({
   content,
   skin,
-  fontSize = 14,
+  fontSize = 16,
   mode,
   allNoteTitles = [],
   onChange,
@@ -162,7 +162,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     startIdx: number;
   } | null>(null);
   const isWarmAccent = skin === "warm-tea";
-  const clampedSize = Math.min(24, Math.max(12, fontSize || 14));
+  const clampedSize = Math.min(28, Math.max(12, fontSize || 16));
 
   const filteredWikiTitles = useMemo(() => {
     if (!wikiSuggest) return [];
@@ -338,7 +338,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       <div className="relative flex h-full flex-col">
         {/* Quick Markdown Formatting, Calculator & Font Size Toolbar */}
         <div
-          className="bq-no-drag flex shrink-0 items-center justify-between gap-1 border-b px-2 py-1 text-[11px]"
+          className="bq-no-drag flex shrink-0 items-center justify-between gap-1 border-b px-3 py-1.5 text-xs"
           style={{
             borderColor: "var(--bq-border)",
             background: "var(--bq-surface)",
@@ -350,92 +350,92 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
               type="button"
               onClick={() => insertLinePrefix("- [ ] ")}
               title="插入待办项"
-              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+              className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
-              <CheckSquare size={12} />
+              <CheckSquare size={15} />
             </button>
             <button
               type="button"
               onClick={() => insertLinePrefix("### ")}
               title="标题"
-              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+              className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
-              <Heading2 size={12} />
+              <Heading2 size={15} />
             </button>
             <button
               type="button"
               onClick={() => insertSnippet("**", "**", "重点")}
               title="加粗"
-              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+              className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
-              <Bold size={12} />
+              <Bold size={15} />
             </button>
             <button
               type="button"
               onClick={() => insertLinePrefix("> ")}
               title="引用"
-              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+              className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
-              <Quote size={12} />
+              <Quote size={15} />
             </button>
             <button
               type="button"
               onClick={() => insertSnippet("`", "`", "code")}
               title="行内代码"
-              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+              className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
-              <Code size={12} />
+              <Code size={15} />
             </button>
             <button
               type="button"
               onClick={() => insertSnippet("[[", "]]", "")}
               title="插入便签双链 [[标题]]"
-              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+              className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
-              <Link2 size={12} />
+              <Link2 size={15} />
             </button>
             <button
               type="button"
               onClick={evaluateCurrentLine}
               title="行内计算当前行算式（例如 = 128*3+45）"
-              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+              className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
-              <Calculator size={12} />
+              <Calculator size={15} />
             </button>
             <button
               type="button"
               onClick={() => insertSnippet("\n---\n")}
               title="分割线"
-              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+              className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
-              <Minus size={12} />
+              <Minus size={15} />
             </button>
             <button
               type="button"
               onClick={insertTimestamp}
               title="插入当前时间戳"
-              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+              className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
-              <Clock size={12} />
+              <Clock size={15} />
             </button>
           </div>
 
           {onChangeFontSize && (
-            <div className="flex items-center gap-0.5 font-mono text-[10px]">
+            <div className="flex items-center gap-1 font-mono text-xs">
               <button
                 type="button"
                 onClick={() => onChangeFontSize(Math.max(12, clampedSize - 1))}
-                title="缩小字号"
-                className="rounded px-1 py-0.5 hover:bg-black/10 cursor-pointer"
+                title="缩小字号 (Ctrl+-)"
+                className="rounded px-1.5 py-0.5 hover:bg-black/10 cursor-pointer"
               >
                 A-
               </button>
-              <span className="opacity-70">{clampedSize}</span>
+              <span className="min-w-[20px] text-center opacity-80">{clampedSize}</span>
               <button
                 type="button"
-                onClick={() => onChangeFontSize(Math.min(24, clampedSize + 1))}
-                title="放大字号"
-                className="rounded px-1 py-0.5 hover:bg-black/10 cursor-pointer"
+                onClick={() => onChangeFontSize(Math.min(28, clampedSize + 1))}
+                title="放大字号 (Ctrl++)"
+                className="rounded px-1.5 py-0.5 hover:bg-black/10 cursor-pointer"
               >
                 A+
               </button>
@@ -450,7 +450,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           onPaste={handlePaste}
           onKeyDown={handleKeyDown}
           placeholder="写点什么... 支持 Markdown、- [ ] 待办、= 算式速算、[[双链]] 与 Ctrl+V 贴图"
-          className="h-full w-full flex-1 resize-none bg-transparent px-3.5 py-2.5 leading-[1.7] outline-none placeholder:opacity-45"
+          className="h-full w-full flex-1 resize-none bg-transparent px-4 py-3.5 leading-[1.82] tracking-[0.015em] outline-none placeholder:opacity-45"
           style={{
             color: "var(--bq-text)",
             fontFamily: "var(--bq-font-body)",
@@ -462,17 +462,17 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         {/* Inline [[Wikilink]] Autocomplete Popover */}
         {wikiSuggest && filteredWikiTitles.length > 0 && (
           <div
-            className="bq-no-drag absolute right-3 bottom-3 left-3 z-30 rounded-lg border p-1.5 text-xs shadow-xl"
+            className="bq-no-drag absolute right-3 bottom-3 left-3 z-30 rounded-lg border p-2 text-sm shadow-xl"
             style={{
               background: "var(--bq-bg)",
               borderColor: "var(--bq-accent)",
             }}
           >
-            <div className="mb-1 flex items-center gap-1 px-1.5 text-[10px] opacity-65">
-              <Link2 size={10} />
+            <div className="mb-1 flex items-center gap-1 px-1.5 text-xs opacity-65">
+              <Link2 size={12} />
               插入双链便签（回车选中 / Esc 关闭）
             </div>
-            <div className="max-h-32 space-y-0.5 overflow-y-auto">
+            <div className="max-h-36 space-y-0.5 overflow-y-auto">
               {filteredWikiTitles.map((t) => (
                 <button
                   key={t}
@@ -481,7 +481,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     e.preventDefault();
                     applyWikiSuggestion(t);
                   }}
-                  className="block w-full truncate rounded px-2 py-1 text-left transition hover:bg-black/10 cursor-pointer"
+                  className="block w-full truncate rounded px-2.5 py-1.5 text-left transition hover:bg-black/10 cursor-pointer"
                 >
                   {t}
                 </button>
@@ -521,7 +521,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     }
 
     if (line.kind === "empty") {
-      renderedBlocks.push(<div key={`empty-${idx}`} className="h-2" />);
+      renderedBlocks.push(<div key={`empty-${idx}`} className="h-3" />);
       return;
     }
 
@@ -529,7 +529,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       renderedBlocks.push(
         <hr
           key={`hr-${idx}`}
-          className="my-2.5 border-0 border-t"
+          className="my-3.5 border-0 border-t"
           style={{ borderColor: "var(--bq-border)" }}
         />
       );
@@ -541,7 +541,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       renderedBlocks.push(
         <label
           key={`todo-${idx}`}
-          className="group my-1 flex cursor-pointer items-start gap-2 rounded px-1 py-0.5 transition hover:bg-black/5"
+          className="group my-1.5 flex cursor-pointer items-start gap-2.5 rounded-md px-1.5 py-1 transition hover:bg-black/5"
           onClick={(e) => e.stopPropagation()}
         >
           <button
@@ -550,21 +550,21 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
               const next = toggleTodoLineClient(content, line.lineNumber, !checked);
               onChange(next);
             }}
-            className="mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition cursor-pointer"
+            className="mt-1 flex h-[18px] w-[18px] shrink-0 items-center justify-center border transition cursor-pointer"
             style={{
               borderColor: checked ? "var(--bq-accent)" : "var(--bq-text-muted)",
               backgroundColor: checked ? "var(--bq-accent)" : "transparent",
               color: "#fff",
-              borderRadius: isWarmAccent ? "999px" : "4px",
+              borderRadius: isWarmAccent ? "999px" : "5px",
             }}
             aria-label={checked ? "取消完成" : "标记完成"}
           >
             {checked && (
-              <svg viewBox="0 0 12 12" className="h-2.5 w-2.5" fill="none">
+              <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none">
                 <path
                   d="M2.2 6.3 L4.8 8.9 L9.8 3.2"
                   stroke="currentColor"
-                  strokeWidth="1.9"
+                  strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -611,9 +611,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
     if (line.kind === "bullet") {
       renderedBlocks.push(
-        <div key={`b-${idx}`} className="my-0.5 flex items-start gap-2 pl-1">
+        <div key={`b-${idx}`} className="my-1 flex items-start gap-2.5 pl-1">
           <span
-            className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full opacity-60"
+            className="mt-2.5 h-2 w-2 shrink-0 rounded-full opacity-65"
             style={{ background: "var(--bq-accent)" }}
           />
           <span>
@@ -626,7 +626,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     }
 
     renderedBlocks.push(
-      <p key={`p-${idx}`} className="my-0.5">
+      <p key={`p-${idx}`} className="my-1.5">
         {renderInline(line.text, onOpenWikiLink)}
         <CalcPill lineText={line.text} />
       </p>
@@ -643,7 +643,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
   return (
     <div
-      className="bq-markdown h-full w-full overflow-y-auto px-3.5 py-2.5"
+      className="bq-markdown h-full w-full overflow-y-auto px-4 py-3.5"
       style={{ fontSize: `${clampedSize}px` }}
       onDoubleClick={onToggleMode}
       title="双击切回编辑模式"

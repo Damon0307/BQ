@@ -215,73 +215,82 @@
   animation: bq-ink-pulse 1.6s ease-in-out infinite;
 }
 
-/* Markdown rendered content styling */
+/* Markdown rendered content styling (comfortable reading hierarchy) */
 .bq-markdown {
-  line-height: 1.68;
-  font-size: 14px;
+  line-height: 1.82;
+  letter-spacing: 0.015em;
+  font-size: 16px;
   word-break: break-word;
 }
 
 .bq-markdown h1 {
-  font-size: 1.25em;
+  font-size: 1.36em;
   font-weight: 700;
-  margin: 0.45em 0 0.3em;
+  line-height: 1.38;
+  margin: 0.7em 0 0.4em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--bq-border);
   font-family: var(--bq-font-title);
 }
 
 .bq-markdown h2 {
-  font-size: 1.12em;
+  font-size: 1.2em;
   font-weight: 700;
-  margin: 0.4em 0 0.25em;
+  line-height: 1.42;
+  margin: 0.65em 0 0.35em;
   font-family: var(--bq-font-title);
 }
 
 .bq-markdown h3 {
-  font-size: 1.02em;
+  font-size: 1.08em;
   font-weight: 600;
-  margin: 0.35em 0 0.2em;
+  line-height: 1.45;
+  margin: 0.55em 0 0.28em;
 }
 
 .bq-markdown blockquote {
-  border-left: 3px solid var(--bq-accent);
-  margin: 0.45em 0;
-  padding: 0.2em 0.75em;
+  border-left: 3.5px solid var(--bq-accent);
+  margin: 0.6em 0;
+  padding: 0.45em 0.9em;
   color: var(--bq-text-muted);
   background: var(--bq-accent-soft);
-  border-radius: 0 6px 6px 0;
+  border-radius: 0 8px 8px 0;
+  line-height: 1.75;
 }
 
 .bq-markdown code {
   font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
-  font-size: 0.88em;
+  font-size: 0.9em;
   background: var(--bq-code-bg);
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
 }
 
 .bq-markdown pre {
   background: var(--bq-code-bg);
   border: 1px solid var(--bq-border);
-  border-radius: 8px;
-  padding: 10px 12px;
+  border-radius: 9px;
+  padding: 12px 14px;
   overflow-x: auto;
-  margin: 0.5em 0;
+  margin: 0.65em 0;
+  line-height: 1.65;
 }
 
 .bq-markdown pre code {
   background: transparent;
   padding: 0;
+  font-size: 0.88em;
 }
 
 .bq-markdown a {
   color: var(--bq-accent);
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
 
 .bq-markdown img {
   max-width: 100%;
   border-radius: 8px;
-  margin: 6px 0;
+  margin: 8px 0;
   border: 1px solid var(--bq-border);
 }

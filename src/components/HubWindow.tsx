@@ -302,7 +302,20 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     if (!config) return;
     const saved = await api.saveConfig({ ...config, ...patch });
     setConfig(saved);
+    if (saved.ui_scale) {
+      document.documentElement.dataset.uiScale = saved.ui_scale;
+    }
     showToast("设置已保存并立即生效");
+  };
+
+  const handleApplyFontSizeToAll = async (size: number) => {
+    const count = await api.applyFontSizeToAllNotes(size);
+    await refreshAll();
+    showToast(
+      count > 0
+        ? `已将 ${count} 条便签的正文字号统一调整为 ${size}px`
+        : `全部便签均已为 ${size}px`
+    );
   };
 
   const handleHeaderDrag = async (e: React.MouseEvent) => {
@@ -341,26 +354,26 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
       {/* Top Window Chrome */}
       <header
-        className="bq-drag-region relative z-20 flex h-12 shrink-0 items-center justify-between px-4"
+        className="bq-drag-region relative z-20 flex h-14 shrink-0 items-center justify-between px-5"
         style={{
           background: "var(--bq-bg-header)",
           borderBottom: "1px solid var(--bq-border)",
         }}
         onMouseDown={handleHeaderDrag}
       >
-        <div className="flex items-center gap-2.5">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.1" />
+        <div className="flex items-center gap-3">
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.2" />
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <span
-                className="text-sm font-bold leading-none"
+                className="text-base font-bold leading-none"
                 style={{ fontFamily: "var(--bq-font-title)" }}
               >
                 BQ 便携便签
               </span>
               {(config?.show_lunar_calendar ?? true) && (
                 <span
-                  className="hidden rounded-full px-2 py-0.5 text-[10px] sm:inline-block"
+                  className="hidden rounded-full px-2.5 py-0.5 text-xs sm:inline-block"
                   style={{
                     background: "var(--bq-accent-soft)",
                     color: "var(--bq-accent)",
@@ -372,21 +385,21 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 </span>
               )}
             </div>
-            <div className="mt-0.5 text-[10px] opacity-60">
+            <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.1 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.2 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
 
         {/* Quick Global Actions */}
-        <div className="bq-no-drag relative flex items-center gap-1.5">
+        <div className="bq-no-drag relative flex items-center gap-2">
           {!isTauriRuntime() && onSwitchToDesktopStage && (
             <button
               type="button"
               onClick={onSwitchToDesktopStage}
-              className="rounded-lg border px-2 py-1 text-xs font-medium transition hover:bg-black/10 cursor-pointer"
+              className="rounded-lg border px-2.5 py-1.5 text-[13px] font-medium transition hover:bg-black/10 cursor-pointer"
               style={{
                 borderColor: "var(--bq-accent)",
                 color: "var(--bq-accent)",
@@ -403,37 +416,37 @@ export const HubWindow: React.FC<HubWindowProps> = ({
               else onOpenQuickCapturePreview?.();
             }}
             title="全局快速捕获条（一行速记）"
-            className="flex items-center gap-1 rounded-lg border px-2 py-1 text-xs transition hover:bg-black/10 cursor-pointer"
+            className="flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[13px] transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)", background: "var(--bq-surface)" }}
           >
-            <Zap size={12} style={{ color: "var(--bq-accent)" }} />
+            <Zap size={14} style={{ color: "var(--bq-accent)" }} />
             速记
           </button>
 
           <button
             type="button"
             onClick={() => void handleCreateNote("classic-paper")}
-            className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-white shadow-sm transition opacity-95 hover:opacity-100 cursor-pointer"
+            className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[13px] font-medium text-white shadow-sm transition opacity-95 hover:opacity-100 cursor-pointer"
             style={{ background: "var(--bq-accent)" }}
           >
-            <Plus size={13} />
+            <Plus size={14} />
             青烟
           </button>
 
           <button
             type="button"
             onClick={() => void handleCreateNote("warm-tea")}
-            className="flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs transition hover:bg-black/10 cursor-pointer"
+            className="flex items-center gap-1 rounded-lg border px-3 py-1.5 text-[13px] transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)", background: "var(--bq-surface)" }}
           >
-            <Plus size={13} />
+            <Plus size={14} />
             暖茶
           </button>
 
           <button
             type="button"
             onClick={() => setShowTemplates((v) => !v)}
-            className="flex items-center gap-1 rounded-lg border px-2 py-1 text-xs transition hover:bg-black/10 cursor-pointer"
+            className="flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[13px] transition hover:bg-black/10 cursor-pointer"
             style={{
               borderColor: showTemplates ? "var(--bq-accent)" : "var(--bq-border)",
               background: showTemplates ? "var(--bq-accent-soft)" : "var(--bq-surface)",
@@ -441,19 +454,19 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             }}
             title="从精选模板快速新建便签"
           >
-            <Sparkles size={13} />
+            <Sparkles size={14} />
             模板
           </button>
 
           {showTemplates && (
             <div
-              className="absolute top-10 right-28 z-50 w-64 rounded-xl border p-2 text-xs shadow-2xl"
+              className="absolute top-11 right-28 z-50 w-72 rounded-xl border p-2.5 text-sm shadow-2xl"
               style={{
                 background: "var(--bq-bg)",
                 borderColor: "var(--bq-border)",
               }}
             >
-              <div className="mb-1.5 px-2 text-[11px] font-semibold opacity-70">
+              <div className="mb-1.5 px-2 text-xs font-semibold opacity-70">
                 一键模板新建
               </div>
               <div className="space-y-1">
@@ -466,10 +479,10 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   >
                     <div>
                       <div className="font-semibold">{tpl.name}</div>
-                      <div className="text-[10px] opacity-65">{tpl.desc}</div>
+                      <div className="text-xs opacity-65">{tpl.desc}</div>
                     </div>
                     <span
-                      className="h-2.5 w-2.5 rounded-full"
+                      className="h-3 w-3 rounded-full"
                       style={{ background: SKIN_BADGE[tpl.skin].dot }}
                     />
                   </button>
@@ -482,50 +495,50 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             type="button"
             onClick={() => void handleArrange("right")}
             title="一键整理：将桌面便签靠右整齐平铺"
-            className="rounded-lg border p-1.5 transition hover:bg-black/10 cursor-pointer"
+            className="rounded-lg border p-2 transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)" }}
           >
-            <PanelRight size={14} />
+            <PanelRight size={15} />
           </button>
 
           <button
             type="button"
             onClick={() => void handleArrange("grid")}
             title="一键整理：将桌面便签网格平铺"
-            className="rounded-lg border p-1.5 transition hover:bg-black/10 cursor-pointer"
+            className="rounded-lg border p-2 transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)" }}
           >
-            <LayoutGrid size={14} />
+            <LayoutGrid size={15} />
           </button>
 
           <button
             type="button"
             onClick={() => void api.startCapturePin()}
             title="轻量截图贴图"
-            className="rounded-lg border p-1.5 transition hover:bg-black/10 cursor-pointer"
+            className="rounded-lg border p-2 transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)" }}
           >
-            <Camera size={14} />
+            <Camera size={15} />
           </button>
 
           <button
             type="button"
             onClick={() => void handleUnlockAllClickThrough()}
             title="解除所有便签鼠标穿透"
-            className="rounded-lg border p-1.5 transition hover:bg-black/10 cursor-pointer"
+            className="rounded-lg border p-2 transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)" }}
           >
-            <Ghost size={14} />
+            <Ghost size={15} />
           </button>
 
           <button
             type="button"
             onClick={() => void api.triggerBossKey()}
             title="老板键：一键隐藏/恢复全部窗口"
-            className="rounded-lg border p-1.5 transition hover:bg-black/10 cursor-pointer"
+            className="rounded-lg border p-2 transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)" }}
           >
-            <EyeOff size={14} />
+            <EyeOff size={15} />
           </button>
 
           {isTauriRuntime() && (
@@ -533,18 +546,18 @@ export const HubWindow: React.FC<HubWindowProps> = ({
               <button
                 type="button"
                 onClick={() => void getCurrentWindow().minimize()}
-                className="ml-1 rounded p-1.5 opacity-70 hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                className="ml-1 rounded p-2 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer"
                 title="最小化"
               >
-                <Minus size={14} />
+                <Minus size={15} />
               </button>
               <button
                 type="button"
                 onClick={() => void getCurrentWindow().hide()}
-                className="rounded p-1.5 opacity-70 hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                className="rounded p-2 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer"
                 title="隐藏到系统托盘"
               >
-                <X size={14} />
+                <X size={15} />
               </button>
             </>
           )}
@@ -555,13 +568,13 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       <div className="relative z-10 flex min-h-0 flex-1">
         {/* Left Navigation Sidebar */}
         <aside
-          className="flex w-44 shrink-0 flex-col justify-between border-r p-2.5"
+          className="flex w-52 shrink-0 flex-col justify-between border-r p-3"
           style={{
             borderColor: "var(--bq-border)",
             background: "var(--bq-surface)",
           }}
         >
-          <nav className="space-y-1 text-xs">
+          <nav className="space-y-1.5 text-sm">
             {[
               { id: "notes" as HubTab, label: "全部便签", icon: StickyNote, badge: notes.length },
               {
@@ -588,7 +601,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 icon: Trash2,
                 badge: trashNotes.length,
               },
-              { id: "settings" as HubTab, label: "皮肤与便携设置", icon: Settings, badge: 0 },
+              { id: "settings" as HubTab, label: "皮肤与排版设置", icon: Settings, badge: 0 },
             ].map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -597,19 +610,19 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 font-medium transition cursor-pointer"
+                  className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 font-medium transition cursor-pointer"
                   style={{
                     background: active ? "var(--bq-accent-soft)" : "transparent",
                     color: active ? "var(--bq-accent)" : "var(--bq-text)",
                   }}
                 >
-                  <span className="flex items-center gap-2">
-                    <Icon size={15} />
+                  <span className="flex items-center gap-2.5">
+                    <Icon size={16} />
                     {item.label}
                   </span>
                   {item.badge > 0 && (
                     <span
-                      className="rounded-full px-1.5 py-0.5 text-[10px]"
+                      className="rounded-full px-2 py-0.5 text-xs font-medium"
                       style={{
                         background: active
                           ? "var(--bq-accent)"
@@ -626,46 +639,46 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           </nav>
 
           <div
-            className="space-y-1.5 rounded-lg border p-2.5 text-[11px]"
+            className="space-y-2 rounded-xl border p-3 text-xs"
             style={{ borderColor: "var(--bq-border)" }}
           >
-            <div className="flex items-center justify-between font-semibold opacity-80">
-              <span className="flex items-center gap-1">
-                <FolderOpen size={12} />
+            <div className="flex items-center justify-between font-semibold opacity-85">
+              <span className="flex items-center gap-1.5">
+                <FolderOpen size={13} />
                 便携目录
               </span>
               <button
                 type="button"
                 onClick={() => void handleOpenPortableDir()}
                 title="在资源管理器中打开 ./data 目录"
-                className="rounded p-0.5 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                className="rounded p-1 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer"
               >
-                <ExternalLink size={11} />
+                <ExternalLink size={12} />
               </button>
             </div>
-            <div className="truncate font-mono text-[10px] opacity-65" title={config?.portable_dir}>
+            <div className="truncate font-mono text-[11px] opacity-70" title={config?.portable_dir}>
               {config?.portable_dir || "./data"}
             </div>
             <button
               type="button"
               onClick={() => void handleCreateBackup()}
-              className="flex w-full items-center justify-center gap-1 rounded-md border py-1 text-[11px] transition hover:bg-black/10 cursor-pointer"
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-medium transition hover:bg-black/10 cursor-pointer"
               style={{ borderColor: "var(--bq-border)" }}
             >
-              <Download size={11} />
+              <Download size={12} />
               立即备份 (.zip)
             </button>
           </div>
         </aside>
 
         {/* Right Workspace Panel */}
-        <main className="min-w-0 flex-1 overflow-y-auto p-4">
+        <main className="min-w-0 flex-1 overflow-y-auto p-5">
           {tab === "notes" && (
-            <div className="flex h-full flex-col gap-3">
+            <div className="flex h-full flex-col gap-4">
               {/* Desktop Workspace Scene Switcher */}
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="flex items-center gap-1 text-[11px] font-medium opacity-65">
-                  <Layers size={12} />
+              <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                <span className="flex items-center gap-1.5 font-medium opacity-70">
+                  <Layers size={14} />
                   桌面分组：
                 </span>
                 {["全部", ...workspaces].map((ws) => {
@@ -675,7 +688,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       key={ws}
                       type="button"
                       onClick={() => void handleSwitchWorkspace(ws)}
-                      className="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer"
+                      className="rounded-lg border px-3 py-1 font-medium transition cursor-pointer"
                       style={{
                         borderColor: active ? "var(--bq-accent)" : "var(--bq-border)",
                         background: active ? "var(--bq-accent-soft)" : "var(--bq-surface)",
@@ -698,7 +711,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                     onBlur={() => void handleAddWorkspace()}
                     autoFocus
                     placeholder="新分组名"
-                    className="w-20 rounded-lg border px-2 py-0.5 text-[11px] outline-none"
+                    className="w-24 rounded-lg border px-2.5 py-1 text-[13px] outline-none"
                     style={{
                       borderColor: "var(--bq-accent)",
                       background: "var(--bq-surface)",
@@ -709,7 +722,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   <button
                     type="button"
                     onClick={() => setAddingWs(true)}
-                    className="rounded-lg border border-dashed px-2 py-1 text-[11px] opacity-65 hover:opacity-100 cursor-pointer"
+                    className="rounded-lg border border-dashed px-2.5 py-1 opacity-70 hover:opacity-100 cursor-pointer"
                     style={{ borderColor: "var(--bq-border)" }}
                   >
                     + 新分组
@@ -718,15 +731,15 @@ export const HubWindow: React.FC<HubWindowProps> = ({
               </div>
 
               {/* Search & Skin Filter */}
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <div
-                  className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border px-3 py-2 text-xs"
+                  className="flex min-w-[240px] flex-1 items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm"
                   style={{
                     borderColor: "var(--bq-border)",
                     background: "var(--bq-surface)",
                   }}
                 >
-                  <Search size={14} className="opacity-55" />
+                  <Search size={16} className="opacity-55" />
                   <input
                     ref={searchInputRef}
                     type="text"
@@ -742,12 +755,12 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       onClick={() => setQuery("")}
                       className="opacity-55 hover:opacity-100 cursor-pointer"
                     >
-                      <X size={13} />
+                      <X size={15} />
                     </button>
                   )}
                 </div>
 
-                <div className="flex items-center gap-1 text-xs">
+                <div className="flex items-center gap-1.5 text-[13px]">
                   {(
                     [
                       ["all", "全部"],
@@ -761,7 +774,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       key={id}
                       type="button"
                       onClick={() => setSkinFilter(id)}
-                      className="rounded-lg border px-2.5 py-1.5 transition cursor-pointer"
+                      className="rounded-lg border px-3 py-2 font-medium transition cursor-pointer"
                       style={{
                         borderColor:
                           skinFilter === id ? "var(--bq-accent)" : "var(--bq-border)",
@@ -778,15 +791,15 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
               {/* Tag Filter Pill Strip */}
               {tagCounts.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className="flex items-center gap-1 opacity-60">
-                    <Tag size={11} />
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="flex items-center gap-1 opacity-65">
+                    <Tag size={13} />
                     标签筛选：
                   </span>
                   <button
                     type="button"
                     onClick={() => setTagFilter(null)}
-                    className="rounded-full border px-2 py-0.5 transition cursor-pointer"
+                    className="rounded-full border px-2.5 py-0.5 transition cursor-pointer"
                     style={{
                       borderColor: tagFilter === null ? "var(--bq-accent)" : "var(--bq-border)",
                       background:
@@ -801,7 +814,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       key={tag}
                       type="button"
                       onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
-                      className="rounded-full border px-2 py-0.5 transition cursor-pointer"
+                      className="rounded-full border px-2.5 py-0.5 transition cursor-pointer"
                       style={{
                         borderColor: tagFilter === tag ? "var(--bq-accent)" : "var(--bq-border)",
                         background:
@@ -809,7 +822,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                         color: tagFilter === tag ? "var(--bq-accent)" : "var(--bq-text)",
                       }}
                     >
-                      #{tag} <span className="opacity-60">{count}</span>
+                      #{tag} <span className="opacity-65">{count}</span>
                     </button>
                   ))}
                 </div>
@@ -818,51 +831,51 @@ export const HubWindow: React.FC<HubWindowProps> = ({
               {/* Notes Card Grid */}
               {displayedNotes.length === 0 ? (
                 <div
-                  className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed py-16 text-sm opacity-55"
+                  className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed py-16 text-base opacity-60"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
                   当前分组/筛选下暂无便签，点击右上角新建或速记一条吧。
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {displayedNotes.map((note) => {
                     const badge = SKIN_BADGE[note.skin] ?? SKIN_BADGE["classic-paper"];
                     return (
                       <div
                         key={note.id}
                         onClick={() => void handleOpenNote(note)}
-                        className="group relative flex cursor-pointer flex-col justify-between rounded-xl border p-3.5 transition hover:-translate-y-0.5 hover:shadow-md"
+                        className="group relative flex cursor-pointer flex-col justify-between rounded-xl border p-4 transition hover:-translate-y-0.5 hover:shadow-md"
                         style={{
                           borderColor: "var(--bq-border)",
                           background: "var(--bq-surface)",
                         }}
                       >
                         <div>
-                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <div className="mb-2 flex items-center justify-between gap-2">
                             <span
-                              className="truncate text-sm font-semibold"
+                              className="truncate text-base font-semibold leading-snug"
                               style={{ fontFamily: "var(--bq-font-title)" }}
                             >
                               {note.title || "无标题便签"}
                             </span>
-                            <div className="flex shrink-0 items-center gap-1">
+                            <div className="flex shrink-0 items-center gap-1.5">
                               {note.pinned && (
                                 <Pin
-                                  size={12}
+                                  size={14}
                                   className="fill-current"
                                   style={{ color: "var(--bq-accent)" }}
                                 />
                               )}
                               {note.locked && (
-                                <Lock size={12} style={{ color: "var(--bq-accent)" }} />
+                                <Lock size={14} style={{ color: "var(--bq-accent)" }} />
                               )}
                               {note.click_through && (
-                                <Ghost size={12} style={{ color: "var(--bq-accent)" }} />
+                                <Ghost size={14} style={{ color: "var(--bq-accent)" }} />
                               )}
                             </div>
                           </div>
 
-                          <p className="line-clamp-4 whitespace-pre-wrap text-xs leading-relaxed opacity-75">
+                          <p className="line-clamp-4 whitespace-pre-wrap text-sm leading-[1.68] opacity-85">
                             {note.locked && !note.is_unlocked
                               ? "🔒 此便签内容已采用 AES-256-GCM 加密保护，打开后输入密码查看。"
                               : (note.content || "（空白便签）")
@@ -871,11 +884,11 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                           </p>
 
                           {note.tags.length > 0 && (
-                            <div className="mt-2 flex flex-wrap gap-1">
+                            <div className="mt-2.5 flex flex-wrap gap-1.5">
                               {note.tags.slice(0, 4).map((t) => (
                                 <span
                                   key={t}
-                                  className="rounded-full px-1.5 py-0.5 text-[10px]"
+                                  className="rounded-full px-2 py-0.5 text-xs"
                                   style={{
                                     background: "var(--bq-accent-soft)",
                                     color: "var(--bq-accent)",
@@ -889,12 +902,12 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                         </div>
 
                         <div
-                          className="mt-3 flex items-center justify-between border-t pt-2 text-[10px] opacity-65"
+                          className="mt-3.5 flex items-center justify-between border-t pt-2.5 text-xs opacity-70"
                           style={{ borderColor: "var(--bq-border)" }}
                         >
                           <span className="flex items-center gap-1.5">
                             <span
-                              className="inline-block h-2 w-2 rounded-full"
+                              className="inline-block h-2.5 w-2.5 rounded-full"
                               style={{ background: badge.dot }}
                             />
                             {badge.label} · {note.workspace || "默认"}
@@ -940,23 +953,23 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           )}
 
           {tab === "reminders" && (
-            <div className="space-y-3">
-              <div className="text-xs opacity-70">
+            <div className="space-y-3.5">
+              <div className="text-sm opacity-75">
                 可在任意便签标题栏点击铃铛设置单次/每天/工作日/每周定时提醒。
               </div>
               {reminders.length === 0 ? (
                 <div
-                  className="rounded-xl border border-dashed py-12 text-center text-xs opacity-55"
+                  className="rounded-xl border border-dashed py-14 text-center text-sm opacity-60"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
                   暂无定时提醒。
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   {reminders.map((rem) => (
                     <div
                       key={rem.id}
-                      className="flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs"
+                      className="flex items-center justify-between rounded-xl border px-4 py-3 text-sm"
                       style={{
                         borderColor: "var(--bq-border)",
                         background: "var(--bq-surface)",
@@ -964,7 +977,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                     >
                       <div>
                         <div className="font-semibold">{rem.note_title}</div>
-                        <div className="mt-0.5 opacity-70">
+                        <div className="mt-1 text-xs opacity-75">
                           {new Date(rem.fire_at).toLocaleString("zh-CN")} ·{" "}
                           {rem.repeat_rule === "none"
                             ? "仅一次"
@@ -981,10 +994,10 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                           await api.deleteReminder(rem.id);
                           await refreshAll();
                         }}
-                        className="rounded p-1.5 hover:bg-black/10 cursor-pointer"
+                        className="rounded p-2 hover:bg-black/10 cursor-pointer"
                         style={{ color: "var(--bq-danger)" }}
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={16} />
                       </button>
                     </div>
                   ))}
@@ -994,9 +1007,9 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           )}
 
           {tab === "trash" && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="opacity-70">
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between text-sm">
+                <span className="opacity-75">
                   回收站中的便签仍保留在 `./data/trash/`，可随时一键恢复。
                 </span>
                 {trashNotes.length > 0 && (
@@ -1007,7 +1020,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       await refreshAll();
                       showToast("已清空回收站");
                     }}
-                    className="rounded-lg border px-2.5 py-1 cursor-pointer"
+                    className="rounded-lg border px-3 py-1.5 text-sm cursor-pointer"
                     style={{
                       borderColor: "var(--bq-danger)",
                       color: "var(--bq-danger)",
@@ -1020,17 +1033,17 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
               {trashNotes.length === 0 ? (
                 <div
-                  className="rounded-xl border border-dashed py-12 text-center text-xs opacity-55"
+                  className="rounded-xl border border-dashed py-14 text-center text-sm opacity-60"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
                   回收站空空如也。
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   {trashNotes.map((n) => (
                     <div
                       key={n.id}
-                      className="flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs"
+                      className="flex items-center justify-between rounded-xl border px-4 py-3 text-sm"
                       style={{
                         borderColor: "var(--bq-border)",
                         background: "var(--bq-surface)",
@@ -1038,9 +1051,9 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                     >
                       <div className="min-w-0 flex-1 pr-3">
                         <div className="truncate font-semibold">{n.title}</div>
-                        <div className="truncate opacity-65">{n.content}</div>
+                        <div className="mt-0.5 truncate text-xs opacity-70">{n.content}</div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex shrink-0 items-center gap-2">
                         <button
                           type="button"
                           onClick={async () => {
@@ -1048,10 +1061,10 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                             await refreshAll();
                             showToast("已恢复便签");
                           }}
-                          className="flex items-center gap-1 rounded-lg border px-2 py-1 hover:bg-black/10 cursor-pointer"
+                          className="flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs hover:bg-black/10 cursor-pointer"
                           style={{ borderColor: "var(--bq-border)" }}
                         >
-                          <ArchiveRestore size={12} />
+                          <ArchiveRestore size={14} />
                           恢复
                         </button>
                         <button
@@ -1060,11 +1073,11 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                             await api.permanentDeleteNote(n.id);
                             await refreshAll();
                           }}
-                          className="rounded-lg p-1.5 hover:bg-black/10 cursor-pointer"
+                          className="rounded-lg p-2 hover:bg-black/10 cursor-pointer"
                           style={{ color: "var(--bq-danger)" }}
                           title="彻底删除"
                         >
-                          <Trash2 size={13} />
+                          <Trash2 size={15} />
                         </button>
                       </div>
                     </div>
@@ -1075,15 +1088,15 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           )}
 
           {tab === "settings" && config && (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <section
-                className="space-y-4 rounded-xl border p-4"
+                className="space-y-4 rounded-xl border p-5"
                 style={{
                   borderColor: "var(--bq-border)",
                   background: "var(--bq-surface)",
                 }}
               >
-                <h3 className="text-sm font-bold">默认皮肤与视觉偏好</h3>
+                <h3 className="text-base font-bold">默认皮肤与阅读排版</h3>
                 <SkinPicker
                   skin={config.default_skin}
                   paperColor={config.default_paper_color}
@@ -1105,13 +1118,87 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   }}
                 />
 
+                {/* Global Typography & Readability Controls */}
+                <div
+                  className="space-y-3 border-t pt-3.5 text-sm"
+                  style={{ borderColor: "var(--bq-border)" }}
+                >
+                  <div>
+                    <div className="mb-2 font-semibold opacity-85">界面显示比例（全局文字大小）</div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { id: "compact", label: "紧凑" },
+                        { id: "comfortable", label: "舒适清晰（默认）" },
+                        { id: "large", label: "超大护眼" },
+                      ].map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => void handleUpdateConfig({ ui_scale: s.id })}
+                          className="rounded-lg border px-2.5 py-2 text-center text-xs font-medium transition cursor-pointer"
+                          style={{
+                            borderColor:
+                              (config.ui_scale ?? "comfortable") === s.id
+                                ? "var(--bq-accent)"
+                                : "var(--bq-border)",
+                            background:
+                              (config.ui_scale ?? "comfortable") === s.id
+                                ? "var(--bq-accent-soft)"
+                                : "transparent",
+                            color:
+                              (config.ui_scale ?? "comfortable") === s.id
+                                ? "var(--bq-accent)"
+                                : "var(--bq-text)",
+                          }}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="font-semibold opacity-85">
+                        默认便签正文字号
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-semibold" style={{ color: "var(--bq-accent)" }}>
+                          {config.default_font_size ?? 16}px
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleApplyFontSizeToAll(config.default_font_size ?? 16)
+                          }
+                          className="rounded-md border px-2 py-0.5 text-xs transition hover:bg-black/10 cursor-pointer"
+                          style={{ borderColor: "var(--bq-border)" }}
+                          title="将当前字号一键应用到所有已有便签"
+                        >
+                          应用到全部便签
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={14}
+                      max={24}
+                      value={config.default_font_size ?? 16}
+                      onChange={(e) =>
+                        void handleUpdateConfig({ default_font_size: Number(e.target.value) })
+                      }
+                      className="w-full accent-[var(--bq-accent)]"
+                    />
+                  </div>
+                </div>
+
                 {/* Custom Seal Engraving */}
                 <div
-                  className="space-y-2 border-t pt-3 text-xs"
+                  className="space-y-2.5 border-t pt-3.5 text-sm"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-medium opacity-80">自定义便签印章刻字</span>
+                    <span className="font-medium opacity-85">自定义便签印章刻字</span>
                     <div className="flex items-center gap-2">
                       <VermilionSeal char={sealChar} />
                       <input
@@ -1121,7 +1208,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                         onChange={(e) =>
                           void handleUpdateConfig({ seal_char: e.target.value || "钉" })
                         }
-                        className="w-14 rounded-md border px-2 py-0.5 text-center text-xs outline-none"
+                        className="w-16 rounded-md border px-2 py-1 text-center text-sm outline-none"
                         style={{
                           borderColor: "var(--bq-border)",
                           background: "var(--bq-bg)",
@@ -1136,7 +1223,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                         key={ch}
                         type="button"
                         onClick={() => void handleUpdateConfig({ seal_char: ch })}
-                        className="rounded border px-2 py-0.5 font-serif text-xs transition cursor-pointer"
+                        className="rounded border px-2.5 py-1 font-serif text-sm transition cursor-pointer"
                         style={{
                           borderColor:
                             sealChar === ch ? "var(--bq-accent)" : "var(--bq-border)",
@@ -1151,11 +1238,11 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 </div>
 
                 <div
-                  className="space-y-2 border-t pt-3 text-xs"
+                  className="space-y-2.5 border-t pt-3.5 text-sm"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
-                  <div className="font-medium opacity-75">便签阅读字体风格</div>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="font-medium opacity-85">便签阅读字体风格</div>
+                  <div className="grid grid-cols-3 gap-2">
                     {[
                       { id: "sans", label: "现代清晰（默认）" },
                       { id: "kai", label: "楷韵（文楷/楷体）" },
@@ -1165,7 +1252,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                         key={f.id}
                         type="button"
                         onClick={() => void handleUpdateConfig({ ink_font_style: f.id })}
-                        className="rounded-md border px-2 py-1.5 text-center transition cursor-pointer"
+                        className="rounded-lg border px-2.5 py-2 text-center text-xs font-medium transition cursor-pointer"
                         style={{
                           borderColor:
                             config.ink_font_style === f.id
@@ -1189,20 +1276,20 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       onChange={(e) =>
                         void handleUpdateConfig({ show_lunar_calendar: e.target.checked })
                       }
-                      className="accent-[var(--bq-accent)]"
+                      className="h-4 w-4 accent-[var(--bq-accent)]"
                     />
                   </label>
                 </div>
               </section>
 
               <section
-                className="space-y-4 rounded-xl border p-4 text-xs"
+                className="space-y-4 rounded-xl border p-5 text-sm"
                 style={{
                   borderColor: "var(--bq-border)",
                   background: "var(--bq-surface)",
                 }}
               >
-                <h3 className="text-sm font-bold">便携、安全与全局快捷键</h3>
+                <h3 className="text-base font-bold">便携、安全与全局快捷键</h3>
 
                 <label className="flex cursor-pointer items-center justify-between">
                   <span>开机自动静默启动（关闭即清理注册表）</span>
@@ -1212,7 +1299,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                     onChange={(e) =>
                       void handleUpdateConfig({ auto_start: e.target.checked })
                     }
-                    className="accent-[var(--bq-accent)]"
+                    className="h-4 w-4 accent-[var(--bq-accent)]"
                   />
                 </label>
 
@@ -1226,7 +1313,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                         clipboard_monitor_enabled: e.target.checked,
                       })
                     }
-                    className="accent-[var(--bq-accent)]"
+                    className="h-4 w-4 accent-[var(--bq-accent)]"
                   />
                 </label>
 
@@ -1239,7 +1326,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                         auto_lock_minutes: Number(e.target.value),
                       })
                     }
-                    className="rounded-md border px-2 py-1 text-xs outline-none"
+                    className="rounded-md border px-2.5 py-1.5 text-sm outline-none"
                     style={{
                       borderColor: "var(--bq-border)",
                       background: "var(--bq-bg)",
@@ -1255,11 +1342,11 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 </div>
 
                 <div
-                  className="space-y-1.5 border-t pt-3"
+                  className="space-y-2 border-t pt-3.5"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold opacity-80">
+                    <span className="font-semibold opacity-85">
                       全局热键（点击右侧按钮后按下组合键修改）
                     </span>
                     <button
@@ -1267,9 +1354,9 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       onClick={() =>
                         void handleUpdateConfig({ shortcuts: { ...DEFAULT_SHORTCUTS } })
                       }
-                      className="flex items-center gap-1 text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
+                      className="flex items-center gap-1 text-xs opacity-75 hover:opacity-100 cursor-pointer"
                     >
-                      <RotateCcw size={11} />
+                      <RotateCcw size={12} />
                       恢复默认
                     </button>
                   </div>
@@ -1278,7 +1365,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                     const isRecording = recordingKey === key;
                     return (
                       <div key={key} className="flex items-center justify-between py-0.5">
-                        <span className="opacity-75">{label}</span>
+                        <span className="opacity-80">{label}</span>
                         <button
                           type="button"
                           onClick={() => setRecordingKey(isRecording ? null : key)}
@@ -1298,7 +1385,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                             }
                           }}
                           onBlur={() => isRecording && setRecordingKey(null)}
-                          className="rounded border px-2 py-0.5 font-mono text-[11px] transition cursor-pointer"
+                          className="rounded border px-2.5 py-1 font-mono text-xs transition cursor-pointer"
                           style={{
                             borderColor: isRecording
                               ? "var(--bq-accent)"
@@ -1319,16 +1406,16 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 </div>
 
                 <div
-                  className="border-t pt-3"
+                  className="border-t pt-3.5"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
-                  <div className="mb-1.5 flex items-center justify-between font-semibold opacity-80">
+                  <div className="mb-2 flex items-center justify-between font-semibold opacity-85">
                     <span>本地备份记录 ({backups.length})</span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void handleOpenPortableDir()}
-                        className="rounded border px-2 py-0.5 text-[11px] hover:bg-black/10 cursor-pointer"
+                        className="rounded-md border px-2.5 py-1 text-xs hover:bg-black/10 cursor-pointer"
                         style={{ borderColor: "var(--bq-border)" }}
                       >
                         打开目录
@@ -1336,7 +1423,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleCreateBackup()}
-                        className="rounded px-2 py-0.5 text-[11px] text-white cursor-pointer"
+                        className="rounded-md px-2.5 py-1 text-xs text-white cursor-pointer"
                         style={{ background: "var(--bq-accent)" }}
                       >
                         立即备份
@@ -1346,7 +1433,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   {backups.slice(0, 4).map((b) => (
                     <div
                       key={b.filename}
-                      className="flex items-center justify-between py-0.5 font-mono text-[11px] opacity-70"
+                      className="flex items-center justify-between py-0.5 font-mono text-xs opacity-75"
                     >
                       <span className="truncate">{b.filename}</span>
                       <span>{(b.size_bytes / 1024).toFixed(1)} KB</span>

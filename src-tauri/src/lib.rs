@@ -135,7 +135,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("BQ 便携便签 v0.3.1")
+        .tooltip("BQ 便携便签 v0.3.2")
         .on_menu_event(|app_handle, event| {
             let state = app_handle.state::<AppState>();
             match event.id.as_ref() {
@@ -309,6 +309,7 @@ pub fn run() {
             commands::switch_workspace,
             commands::open_note_by_title,
             commands::save_exported_card_png,
+            commands::apply_font_size_to_all_notes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BQ portable notes");

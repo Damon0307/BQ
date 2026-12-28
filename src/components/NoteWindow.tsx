@@ -103,18 +103,27 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     setContent(note.content);
   }, [note.id, note.title, note.content, note.is_unlocked]);
 
-  // Close open popovers smoothly on Escape
+  // Close open popovers on Escape & allow Ctrl++ / Ctrl+- font size zoom
   useEffect(() => {
-    if (!showSkinPicker && !showReminder) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && (showSkinPicker || showReminder)) {
         setShowSkinPicker(false);
         setShowReminder(false);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) {
+        e.preventDefault();
+        const next = Math.min(28, (note.font_size || 16) + 1);
+        void commitUpdate({ font_size: next });
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "-") {
+        e.preventDefault();
+        const next = Math.max(12, (note.font_size || 16) - 1);
+        void commitUpdate({ font_size: next });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [showSkinPicker, showReminder]);
+  }, [showSkinPicker, showReminder, note.id, note.font_size]);
 
   const commitUpdate = async (patch: Omit<NoteUpdatePayload, "id">) => {
     const updated = await api.updateNote({ id: note.id, ...patch });
@@ -275,7 +284,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
       {/* Custom Frameless Title Bar */}
       <header
-        className="bq-drag-region relative z-20 flex h-10 shrink-0 cursor-move items-center justify-between gap-1.5 px-2.5"
+        className="bq-drag-region relative z-20 flex h-11 shrink-0 cursor-move items-center justify-between gap-2 px-3"
         style={{
           background: "var(--bq-bg-header)",
           borderBottom: "1px solid var(--bq-border)",
@@ -283,7 +292,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         onMouseDown={handleHeaderMouseDown}
         onDoubleClick={handleToggleCollapse}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           {note.pinned && pinSealText !== "钉" ? (
             <VermilionSeal
               char={pinSealText}
@@ -296,12 +305,12 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
               type="button"
               onClick={() => void commitUpdate({ pinned: !note.pinned })}
               title={note.pinned ? "取消置顶" : "置顶窗口"}
-              className="bq-no-drag rounded p-1 transition hover:bg-black/10 cursor-pointer"
+              className="bq-no-drag rounded p-1.5 transition hover:bg-black/10 cursor-pointer"
               style={{
                 color: note.pinned ? "var(--bq-accent)" : "var(--bq-text-muted)",
               }}
             >
-              <Pin size={14} className={note.pinned ? "fill-current" : ""} />
+              <Pin size={15} className={note.pinned ? "fill-current" : ""} />
             </button>
           )}
 
@@ -312,7 +321,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
               setTitle(e.target.value);
               scheduleContentSave(e.target.value, content);
             }}
-            className="bq-no-drag min-w-0 flex-1 truncate bg-transparent text-[13px] font-semibold outline-none"
+            className="bq-no-drag min-w-0 flex-1 truncate bg-transparent text-[15px] font-semibold outline-none"
             style={{
               color: "var(--bq-text)",
               fontFamily: "var(--bq-font-title)",
@@ -323,7 +332,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           {/* Collapsed Todo Progress Summary Pill */}
           {note.collapsed && todoStats.total > 0 && (
             <span
-              className="shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+              className="shrink-0 rounded-full px-2 py-0.5 font-mono text-xs font-semibold"
               style={{
                 background: "var(--bq-accent-soft)",
                 color: "var(--bq-accent)",
@@ -341,9 +350,9 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             type="button"
             onClick={() => setMode((m) => (m === "edit" ? "preview" : "edit"))}
             title={mode === "edit" ? "切换预览 / 勾选待办与双链" : "切换编辑源码（含格式与计算条）"}
-            className="rounded p-1 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+            className="rounded p-1.5 opacity-80 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
           >
-            {mode === "edit" ? <Eye size={13} /> : <Pencil size={13} />}
+            {mode === "edit" ? <Eye size={15} /> : <Pencil size={15} />}
           </button>
 
           <button
@@ -353,20 +362,20 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
               setShowReminder(false);
             }}
             title="皮肤、分组、字号与透明度"
-            className="rounded p-1 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+            className="rounded p-1.5 opacity-80 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
             style={showSkinPicker ? { color: "var(--bq-accent)", opacity: 1 } : undefined}
           >
-            <Palette size={13} />
+            <Palette size={15} />
           </button>
 
           <button
             type="button"
             onClick={() => setShowPomodoro((v) => !v)}
             title="内嵌番茄钟 / 倒计时"
-            className="rounded p-1 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+            className="rounded p-1.5 opacity-80 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
             style={showPomodoro ? { color: "var(--bq-accent)", opacity: 1 } : undefined}
           >
-            <Timer size={13} />
+            <Timer size={15} />
           </button>
 
           <button
@@ -376,28 +385,28 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
               setShowSkinPicker(false);
             }}
             title="定时提醒"
-            className="rounded p-1 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+            className="rounded p-1.5 opacity-80 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
             style={reminder?.enabled ? { color: "var(--bq-accent)", opacity: 1 } : undefined}
           >
-            <Bell size={13} />
+            <Bell size={15} />
           </button>
 
           <button
             type="button"
             onClick={handleToggleCollapse}
             title={note.collapsed ? "展开便签" : "卷帘折叠"}
-            className="rounded p-1 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+            className="rounded p-1.5 opacity-80 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
           >
-            {note.collapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+            {note.collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           </button>
 
           <button
             type="button"
             onClick={handleClose}
             title="关闭桌面窗口（保留在管理中心）"
-            className="rounded p-1 opacity-70 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+            className="rounded p-1.5 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
           >
-            <X size={13} />
+            <X size={15} />
           </button>
         </div>
       </header>
@@ -405,7 +414,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       {/* Click-outside dismiss layer for popovers */}
       {(showSkinPicker || showReminder) && !note.collapsed && (
         <div
-          className="bq-no-drag absolute inset-0 top-10 z-30 bg-black/5"
+          className="bq-no-drag absolute inset-0 top-11 z-30 bg-black/5"
           onMouseDown={() => {
             setShowSkinPicker(false);
             setShowReminder(false);
@@ -416,22 +425,22 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       {/* Skin + Workspace + Font Size + Opacity Popover */}
       {showSkinPicker && !note.collapsed && (
         <div
-          className="bq-no-drag absolute top-11 right-2.5 z-40 max-h-[calc(100%-86px)] w-64 overflow-y-auto rounded-xl border p-3 shadow-xl"
+          className="bq-no-drag absolute top-12 right-2.5 z-40 max-h-[calc(100%-92px)] w-72 overflow-y-auto rounded-xl border p-3.5 shadow-xl"
           style={{
             background: "var(--bq-bg)",
             borderColor: "var(--bq-border)",
           }}
           onMouseDown={(e) => e.stopPropagation()}
         >
-          <div className="mb-2 flex items-center justify-between text-xs font-semibold">
-            <span>外观与分组</span>
+          <div className="mb-2.5 flex items-center justify-between text-sm font-semibold">
+            <span>外观、字号与分组</span>
             <button
               type="button"
               onClick={() => setShowSkinPicker(false)}
-              className="rounded p-0.5 opacity-65 hover:bg-black/10 hover:opacity-100 cursor-pointer"
+              className="rounded p-1 opacity-70 hover:bg-black/10 hover:opacity-100 cursor-pointer"
               title="收起面板 (Esc)"
             >
-              <X size={13} />
+              <X size={15} />
             </button>
           </div>
 
@@ -445,18 +454,18 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           />
 
           <div
-            className="mt-2.5 space-y-2 border-t pt-2.5 text-xs"
+            className="mt-3 space-y-2.5 border-t pt-3 text-[13px]"
             style={{ borderColor: "var(--bq-border)" }}
           >
             <div>
-              <div className="mb-1 opacity-75">所属桌面分组</div>
-              <div className="flex flex-wrap gap-1">
+              <div className="mb-1.5 font-medium opacity-80">所属桌面分组</div>
+              <div className="flex flex-wrap gap-1.5">
                 {workspaces.map((ws) => (
                   <button
                     key={ws}
                     type="button"
                     onClick={() => void commitUpdate({ workspace: ws })}
-                    className="rounded-md border px-2 py-0.5 text-[11px] transition cursor-pointer"
+                    className="rounded-md border px-2.5 py-1 text-xs transition cursor-pointer"
                     style={{
                       borderColor:
                         (note.workspace || "默认") === ws
@@ -479,15 +488,15 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             </div>
 
             <div>
-              <div className="mb-1 flex items-center justify-between opacity-75">
-                <span>正文清晰字号</span>
-                <span className="font-mono">{note.font_size || 14}px</span>
+              <div className="mb-1 flex items-center justify-between opacity-80">
+                <span>正文清晰字号 (Ctrl+±)</span>
+                <span className="font-mono font-semibold">{note.font_size || 16}px</span>
               </div>
               <input
                 type="range"
-                min={12}
-                max={22}
-                value={note.font_size || 14}
+                min={13}
+                max={28}
+                value={note.font_size || 16}
                 onChange={(e) =>
                   void commitUpdate({ font_size: Number(e.target.value) })
                 }
@@ -496,9 +505,9 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             </div>
 
             <div>
-              <div className="mb-1 flex items-center justify-between opacity-75">
+              <div className="mb-1 flex items-center justify-between opacity-80">
                 <span>窗口透明度 (Ctrl+滚轮)</span>
-                <span className="font-mono">{Math.round(note.opacity * 100)}%</span>
+                <span className="font-mono font-semibold">{Math.round(note.opacity * 100)}%</span>
               </div>
               <input
                 type="range"
@@ -536,13 +545,13 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           {/* Compact Tags Strip */}
           {(note.tags.length > 0 || showTagInput) && (
             <div
-              className="bq-no-drag relative z-10 flex flex-wrap items-center gap-1 px-3 pt-1.5 text-[11px]"
+              className="bq-no-drag relative z-10 flex flex-wrap items-center gap-1.5 px-4 pt-2 text-xs"
               style={{ color: "var(--bq-text-muted)" }}
             >
               {note.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px]"
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
                   style={{
                     background: "var(--bq-accent-soft)",
                     color: "var(--bq-accent)",
@@ -576,7 +585,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                   onBlur={() => void handleAddTag()}
                   autoFocus
                   placeholder="输入标签回车"
-                  className="w-24 rounded-full border px-2 py-0.5 text-[10px] outline-none"
+                  className="w-28 rounded-full border px-2.5 py-0.5 text-xs outline-none"
                   style={{
                     borderColor: "var(--bq-accent)",
                     background: "var(--bq-surface)",
@@ -591,7 +600,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             <NoteEditor
               content={content}
               skin={note.skin}
-              fontSize={note.font_size || 14}
+              fontSize={note.font_size || 16}
               mode={mode}
               allNoteTitles={allNoteTitles}
               onChange={(next) => {
@@ -606,14 +615,14 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
           {/* Slim Bottom Status & Power-User Bar */}
           <footer
-            className="bq-no-drag relative z-10 flex items-center justify-between border-t px-2 py-1 text-[11px]"
+            className="bq-no-drag relative z-10 flex items-center justify-between border-t px-3 py-1.5 text-xs"
             style={{
               borderColor: "var(--bq-border)",
               color: "var(--bq-text-muted)",
               background: "var(--bq-surface)",
             }}
           >
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => void commitUpdate({ click_through: !note.click_through })}
@@ -625,7 +634,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                     : undefined
                 }
               >
-                <Ghost size={12} />
+                <Ghost size={13} />
                 <span>{note.click_through ? "穿透中" : "穿透"}</span>
               </button>
 
@@ -640,7 +649,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                     : undefined
                 }
               >
-                <PanelTop size={12} />
+                <PanelTop size={13} />
                 <span>
                   {note.edge_dock === "none"
                     ? "贴边"
@@ -652,12 +661,43 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                 </span>
               </button>
 
+              {/* Quick A- / A+ font size stepper available in both Preview & Edit modes */}
+              <div
+                className="flex items-center rounded border px-0.5 font-mono text-[11px]"
+                style={{ borderColor: "var(--bq-border)" }}
+                title="快捷调整字号（也可按 Ctrl++ / Ctrl+-）"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    void commitUpdate({
+                      font_size: Math.max(12, (note.font_size || 16) - 1),
+                    })
+                  }
+                  className="px-1 py-0.5 hover:bg-black/10 cursor-pointer"
+                >
+                  A-
+                </button>
+                <span className="px-1 opacity-75">{note.font_size || 16}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void commitUpdate({
+                      font_size: Math.min(28, (note.font_size || 16) + 1),
+                    })
+                  }
+                  className="px-1 py-0.5 hover:bg-black/10 cursor-pointer"
+                >
+                  A+
+                </button>
+              </div>
+
               {todoStats.total > 0 && (
                 <button
                   type="button"
                   onClick={() => void handleSinkCompletedTodos()}
                   title="点击一键将已完成待办沉底"
-                  className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] transition hover:bg-black/10 cursor-pointer"
+                  className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs transition hover:bg-black/10 cursor-pointer"
                   style={{
                     color:
                       todoStats.done === todoStats.total
@@ -665,7 +705,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                         : "var(--bq-text-muted)",
                   }}
                 >
-                  <ArrowDownWideNarrow size={11} />
+                  <ArrowDownWideNarrow size={12} />
                   {todoStats.done}/{todoStats.total}
                 </button>
               )}
@@ -673,7 +713,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
             <div className="flex items-center gap-0.5">
               {exportedHint ? (
-                <span className="px-1 text-[10px]" style={{ color: "var(--bq-accent)" }}>
+                <span className="px-1 text-xs" style={{ color: "var(--bq-accent)" }}>
                   {exportedHint}
                 </span>
               ) : (
@@ -683,7 +723,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                   title="一键导出高清皮肤长图 (PNG)"
                   className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
                 >
-                  <ImageDown size={12} />
+                  <ImageDown size={14} />
                 </button>
               )}
 
@@ -693,7 +733,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                 title="添加 #标签"
                 className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
               >
-                <Tag size={12} />
+                <Tag size={14} />
               </button>
 
               <button
@@ -703,7 +743,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                 className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
                 style={copiedMd ? { color: "var(--bq-accent)" } : undefined}
               >
-                {copiedMd ? <Check size={12} /> : <Copy size={12} />}
+                {copiedMd ? <Check size={14} /> : <Copy size={14} />}
               </button>
 
               <button
@@ -712,7 +752,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                 title="历史版本回溯"
                 className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
               >
-                <History size={12} />
+                <History size={14} />
               </button>
 
               <button
@@ -728,7 +768,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                 className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
                 style={note.locked ? { color: "var(--bq-accent)" } : undefined}
               >
-                {note.locked ? <Unlock size={12} /> : <Lock size={12} />}
+                {note.locked ? <Unlock size={14} /> : <Lock size={14} />}
               </button>
 
               <button
@@ -738,7 +778,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                 className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
                 style={{ color: "var(--bq-danger)" }}
               >
-                <Trash2 size={12} />
+                <Trash2 size={14} />
               </button>
             </div>
           </footer>

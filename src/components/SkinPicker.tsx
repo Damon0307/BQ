@@ -87,10 +87,10 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
     inkWatermark === "cup" || inkWatermark === "none" ? inkWatermark : "leaf";
 
   return (
-    <div className="bq-no-drag space-y-2.5 text-xs">
+    <div className="bq-no-drag space-y-3 text-[13px]">
       <div>
-        <div className="mb-1.5 font-medium opacity-75">选择皮肤主题</div>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="mb-2 font-semibold opacity-80">选择皮肤主题</div>
+        <div className="grid grid-cols-2 gap-2">
           {SKINS.map((s) => {
             const active = skin === s.id;
             return (
@@ -98,19 +98,19 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
                 key={s.id}
                 type="button"
                 onClick={() => onChange({ skin: s.id })}
-                className="flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition cursor-pointer"
+                className="flex items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition cursor-pointer"
                 style={{
                   borderColor: active ? "var(--bq-accent)" : "var(--bq-border)",
                   background: active ? "var(--bq-accent-soft)" : "var(--bq-surface)",
                 }}
               >
                 <span
-                  className="h-5 w-5 shrink-0 rounded-md border"
+                  className="h-6 w-6 shrink-0 rounded-md border"
                   style={{ background: s.swatch, borderColor: s.border }}
                 />
-                <span className="min-w-0 leading-tight">
+                <span className="min-w-0 leading-snug">
                   <span className="block truncate font-semibold">{s.name}</span>
-                  <span className="block truncate text-[10px] opacity-65">{s.desc}</span>
+                  <span className="block truncate text-[11px] opacity-70">{s.desc}</span>
                 </span>
               </button>
             );
@@ -119,10 +119,10 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
       </div>
 
       {skin === "classic-paper" && (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div>
-            <div className="mb-1.5 font-medium opacity-75">青瓦色调</div>
-            <div className="flex items-center gap-2">
+            <div className="mb-2 font-semibold opacity-80">青瓦色调</div>
+            <div className="flex items-center gap-2.5">
               {PAPER_COLORS.map((p) => {
                 const active =
                   paperColor === p.id ||
@@ -133,12 +133,12 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
                     type="button"
                     title={p.label}
                     onClick={() => onChange({ paper_color: p.id })}
-                    className="h-6 w-6 rounded-full border-2 transition cursor-pointer"
+                    className="h-7 w-7 rounded-full border-2 transition cursor-pointer"
                     style={{
                       backgroundColor: p.color,
                       borderColor: active
                         ? "var(--bq-accent)"
-                        : "rgba(0,0,0,0.14)",
+                        : "rgba(0,0,0,0.16)",
                       transform: active ? "scale(1.12)" : "scale(1)",
                     }}
                   />
@@ -148,14 +148,14 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
           </div>
 
           <div>
-            <div className="mb-1.5 font-medium opacity-75">田园留白意象</div>
-            <div className="grid grid-cols-4 gap-1">
+            <div className="mb-2 font-semibold opacity-80">田园留白意象</div>
+            <div className="grid grid-cols-4 gap-1.5">
               {CELADON_WATERMARKS.map((w) => (
                 <button
                   key={w.id}
                   type="button"
                   onClick={() => onChange({ celadon_watermark: w.id })}
-                  className="rounded-md border px-1.5 py-1 text-center transition cursor-pointer"
+                  className="rounded-md border px-2 py-1.5 text-center text-xs font-medium transition cursor-pointer"
                   style={{
                     borderColor:
                       celadonWatermark === w.id
@@ -176,10 +176,10 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
       )}
 
       {skin === "warm-tea" && (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div>
-            <div className="mb-1.5 font-medium opacity-75">暖茶明暗</div>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="mb-2 font-semibold opacity-80">暖茶明暗</div>
+            <div className="grid grid-cols-2 gap-2">
               {[
                 { id: "day" as InkVariant, label: "日间暖茶", active: !isNightTea },
                 { id: "night" as InkVariant, label: "深夜拿铁", active: isNightTea },
@@ -188,7 +188,7 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
                   key={v.id}
                   type="button"
                   onClick={() => onChange({ ink_variant: v.id })}
-                  className="rounded-md border px-2 py-1 text-center transition cursor-pointer"
+                  className="rounded-md border px-2.5 py-1.5 text-center text-xs font-medium transition cursor-pointer"
                   style={{
                     borderColor: v.active ? "var(--bq-accent)" : "var(--bq-border)",
                     background: v.active ? "var(--bq-accent-soft)" : "var(--bq-surface)",
@@ -201,14 +201,14 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
           </div>
 
           <div>
-            <div className="mb-1.5 font-medium opacity-75">边角点缀</div>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="mb-2 font-semibold opacity-80">边角点缀</div>
+            <div className="grid grid-cols-3 gap-1.5">
               {TEA_WATERMARKS.map((w) => (
                 <button
                   key={w.id}
                   type="button"
                   onClick={() => onChange({ ink_watermark: w.id })}
-                  className="rounded-md border px-1.5 py-1 text-center transition cursor-pointer"
+                  className="rounded-md border px-2 py-1.5 text-center text-xs font-medium transition cursor-pointer"
                   style={{
                     borderColor:
                       currentTeaMark === w.id

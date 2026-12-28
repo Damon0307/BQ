@@ -5,6 +5,22 @@
   box-sizing: border-box;
 }
 
+html {
+  font-size: 16px;
+}
+
+html[data-ui-scale="compact"] {
+  font-size: 14.5px;
+}
+
+html[data-ui-scale="comfortable"] {
+  font-size: 16px;
+}
+
+html[data-ui-scale="large"] {
+  font-size: 17.5px;
+}
+
 html,
 body,
 #root {
@@ -14,8 +30,9 @@ body,
   padding: 0;
   background: transparent;
   overflow: hidden;
-  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 /* Subtle custom scrollbars matching active theme */

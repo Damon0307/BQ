@@ -58,7 +58,7 @@ impl StorageEngine {
                 click_through INTEGER NOT NULL DEFAULT 0,
                 edge_dock TEXT NOT NULL DEFAULT 'none',
                 opacity REAL NOT NULL DEFAULT 0.98,
-                font_size INTEGER NOT NULL DEFAULT 14,
+                font_size INTEGER NOT NULL DEFAULT 16,
                 bounds_json TEXT NOT NULL,
                 archived INTEGER NOT NULL DEFAULT 0,
                 deleted INTEGER NOT NULL DEFAULT 0,
@@ -123,7 +123,7 @@ impl StorageEngine {
 
         // Backward-compatible migrations for v0.1.0 / v0.2.0 databases
         let _ = conn.execute(
-            "ALTER TABLE notes_meta ADD COLUMN font_size INTEGER NOT NULL DEFAULT 14",
+            "ALTER TABLE notes_meta ADD COLUMN font_size INTEGER NOT NULL DEFAULT 16",
             [],
         );
         let _ = conn.execute(
@@ -145,7 +145,43 @@ impl StorageEngine {
 
         engine.sync_from_disk()?;
         engine.seed_welcome_notes_if_empty()?;
+        engine.migrate_legacy_small_font_once();
         Ok(engine)
+    }
+
+    /// One-time smooth upgrade from v0.1–v0.3.1: bumps untouched 14px notes to comfortable 16px
+    /// when `config.json` predates the `default_font_size` field.
+    fn migrate_legacy_small_font_once(&mut self) {
+        if !self.paths.config_path.exists() {
+            return;
+        }
+        let Ok(raw) = fs::read_to_string(&self.paths.config_path) else {
+            return;
+        };
+        if raw.contains("\"default_font_size\"") {
+            return;
+        }
+        let ids: Vec<String> = {
+            let Ok(mut stmt) = self
+                .conn
+                .prepare("SELECT id FROM notes_meta WHERE deleted = 0 AND font_size = 14")
+            else {
+                return;
+            };
+            let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
+                return;
+            };
+            rows.flatten().collect()
+        };
+        for id in ids {
+            if let Ok(Some(mut note)) = self.get_raw_note(&id) {
+                note.font_size = 16;
+                let _ = self.write_and_index_note(note, false);
+            }
+        }
+        // Persist config so this migration runs strictly once
+        let cfg = self.load_config();
+        let _ = self.save_config(&cfg);
     }
 
     pub fn load_config(&self) -> AppConfig {
@@ -257,12 +293,12 @@ impl StorageEngine {
                 click_through: false,
                 edge_dock: "none".into(),
                 opacity: 0.98,
-                font_size: 14,
+                font_size: 16,
                 bounds: NoteBounds {
                     x: 120.0,
                     y: 90.0,
-                    w: 360.0,
-                    h: 400.0,
+                    w: 390.0,
+                    h: 440.0,
                 },
                 archived: false,
                 deleted: false,
@@ -288,12 +324,12 @@ impl StorageEngine {
                 click_through: false,
                 edge_dock: "none".into(),
                 opacity: 0.98,
-                font_size: 14,
+                font_size: 16,
                 bounds: NoteBounds {
-                    x: 510.0,
+                    x: 530.0,
                     y: 110.0,
-                    w: 330.0,
-                    h: 360.0,
+                    w: 375.0,
+                    h: 410.0,
                 },
                 archived: false,
                 deleted: false,
@@ -304,11 +340,11 @@ impl StorageEngine {
             Note {
                 id: Uuid::new_v4().to_string(),
                 title: "快捷键与效率速查".into(),
-                content: "```text\nAlt+Shift+Space 全局快速捕获条（一行速记）\nAlt+Shift+N     新建桌面便签\nAlt+Shift+F     全局秒搜 / 管理中心\nAlt+Shift+A     轻量截图并贴图到桌面\nAlt+Shift+V     剪贴板历史 → 一键转便签\nAlt+Shift+Q     老板键（隐藏/恢复全部）\nAlt+Shift+T     解除所有便签鼠标穿透\n```\n\n- [ ] 可在设置中自定义朱砂印章刻字与全局快捷键".into(),
+                content: "```text\nAlt+Shift+Space 全局快速捕获条（一行速记）\nAlt+Shift+N     新建桌面便签\nAlt+Shift+F     全局秒搜 / 管理中心\nAlt+Shift+A     轻量截图并贴图到桌面\nAlt+Shift+V     剪贴板历史 → 一键转便签\nAlt+Shift+Q     老板键（隐藏/恢复全部）\nAlt+Shift+T     解除所有便签鼠标穿透\n```\n\n- [ ] 可在设置中自定义印章刻字、阅读字号与全局快捷键".into(),
                 skin: SkinId::MidnightDark,
                 paper_color: "ivory".into(),
                 celadon_watermark: "none".into(),
-                ink_variant: "songyan".into(),
+                ink_variant: "night".into(),
                 ink_watermark: "none".into(),
                 workspace: "默认".into(),
                 tags: vec!["效率".into(), "快捷键".into()],
@@ -319,12 +355,12 @@ impl StorageEngine {
                 click_through: false,
                 edge_dock: "none".into(),
                 opacity: 0.96,
-                font_size: 14,
+                font_size: 16,
                 bounds: NoteBounds {
-                    x: 870.0,
+                    x: 925.0,
                     y: 130.0,
-                    w: 350.0,
-                    h: 340.0,
+                    w: 385.0,
+                    h: 390.0,
                 },
                 archived: false,
                 deleted: false,
@@ -368,12 +404,12 @@ impl StorageEngine {
             click_through: false,
             edge_dock: "none".into(),
             opacity: 0.98,
-            font_size: 14,
+            font_size: cfg.default_font_size.clamp(12, 28),
             bounds: NoteBounds {
                 x: 160.0 + offset,
                 y: 110.0 + offset,
-                w: 340.0,
-                h: 390.0,
+                w: 380.0,
+                h: 440.0,
             },
             archived: false,
             deleted: false,
@@ -478,7 +514,7 @@ impl StorageEngine {
             note.opacity = opacity.clamp(0.25, 1.0);
         }
         if let Some(font_size) = payload.font_size {
-            note.font_size = font_size.clamp(12, 24);
+            note.font_size = font_size.clamp(12, 28);
         }
         if let Some(bounds) = payload.bounds {
             note.bounds = bounds;
@@ -490,6 +526,33 @@ impl StorageEngine {
 
         let saved = self.write_and_index_note(note, content_changed)?;
         Ok(self.present_note(saved))
+    }
+
+    /// Updates every active note's body font size in one click (persists to both .md and SQLite).
+    pub fn apply_font_size_to_all_notes(&mut self, font_size: u16) -> Result<Vec<Note>, String> {
+        let clamped = font_size.clamp(12, 28);
+        let ids: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id FROM notes_meta WHERE deleted = 0")
+                .map_err(|e| format!("SQL prepare failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| format!("SQL query failed: {e}"))?;
+            rows.flatten().collect()
+        };
+
+        let mut updated_notes = Vec::new();
+        for id in ids {
+            if let Some(mut note) = self.get_raw_note(&id)? {
+                if note.font_size != clamped {
+                    note.font_size = clamped;
+                    let saved = self.write_and_index_note(note, false)?;
+                    updated_notes.push(self.present_note(saved));
+                }
+            }
+        }
+        Ok(updated_notes)
     }
 
     pub fn soft_delete_note(&mut self, id: &str) -> Result<(), String> {
@@ -1346,7 +1409,7 @@ impl StorageEngine {
     fn row_to_note(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         let skin_str: String = row.get(3)?;
         let tags_json: String = row.get(9)?;
-        let font_size: i64 = row.get(16).unwrap_or(14);
+        let font_size: i64 = row.get(16).unwrap_or(16);
         let bounds_json: String = row.get(17)?;
         let locked = row.get::<_, i64>(11)? != 0;
         Ok(Note {
@@ -1367,7 +1430,7 @@ impl StorageEngine {
             click_through: row.get::<_, i64>(13)? != 0,
             edge_dock: row.get(14)?,
             opacity: row.get(15)?,
-            font_size: (font_size.clamp(12, 24)) as u16,
+            font_size: (font_size.clamp(12, 28)) as u16,
             bounds: serde_json::from_str(&bounds_json).unwrap_or_default(),
             archived: row.get::<_, i64>(18)? != 0,
             deleted: row.get::<_, i64>(19)? != 0,
@@ -1491,7 +1554,7 @@ impl StorageEngine {
                     if note.click_through { 1 } else { 0 },
                     &note.edge_dock,
                     note.opacity,
-                    note.font_size.clamp(12, 24) as i64,
+                    note.font_size.clamp(12, 28) as i64,
                     &bounds_json,
                     if note.archived { 1 } else { 0 },
                     if note.deleted { 1 } else { 0 },

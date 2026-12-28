@@ -67,12 +67,12 @@ export const QuickCaptureBar: React.FC<QuickCaptureBarProps> = ({
       data-paper={config?.default_paper_color ?? "celadon"}
       data-ink-variant={config?.default_ink_variant ?? "day"}
     >
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-3">
         <span
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white"
           style={{ background: "var(--bq-accent)" }}
         >
-          <Sparkles size={15} />
+          <Sparkles size={16} />
         </span>
 
         <input
@@ -93,7 +93,7 @@ export const QuickCaptureBar: React.FC<QuickCaptureBarProps> = ({
             }
           }}
           placeholder="随时速记一条灵感或待办，支持 #标签..."
-          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:opacity-50"
+          className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:opacity-50"
           style={{ color: "var(--bq-text)" }}
           autoFocus
         />
@@ -101,37 +101,37 @@ export const QuickCaptureBar: React.FC<QuickCaptureBarProps> = ({
         <button
           type="button"
           onClick={() => void dismiss()}
-          className="rounded p-1 opacity-60 hover:bg-black/10 hover:opacity-100 cursor-pointer"
+          className="rounded p-1.5 opacity-65 hover:bg-black/10 hover:opacity-100 cursor-pointer"
           title="关闭 (Esc)"
         >
-          <X size={15} />
+          <X size={16} />
         </button>
       </div>
 
       <div
-        className="mt-2.5 flex items-center justify-between border-t pt-2 text-[11px]"
+        className="mt-2.5 flex items-center justify-between border-t pt-2.5 text-xs"
         style={{ borderColor: "var(--bq-border)", color: "var(--bq-text-muted)" }}
       >
         <span>输入 `#标签` 可自动归类 · Esc 收起</span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             disabled={!text.trim() || submitting}
             onClick={() => void submit(false)}
-            className="flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-white disabled:opacity-45 cursor-pointer"
+            className="flex items-center gap-1 rounded-md px-3 py-1 font-medium text-white disabled:opacity-45 cursor-pointer"
             style={{ background: "var(--bq-accent)" }}
           >
-            <CornerDownLeft size={11} />
+            <CornerDownLeft size={12} />
             记入今日速记 (Enter)
           </button>
           <button
             type="button"
             disabled={!text.trim() || submitting}
             onClick={() => void submit(true)}
-            className="flex items-center gap-1 rounded-md border px-2 py-1 disabled:opacity-45 hover:bg-black/10 cursor-pointer"
+            className="flex items-center gap-1 rounded-md border px-2.5 py-1 disabled:opacity-45 hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)" }}
           >
-            <StickyNote size={11} />
+            <StickyNote size={12} />
             独立便签 (Ctrl+Enter)
           </button>
         </div>

@@ -53,10 +53,10 @@ fn default_celadon_watermark() -> String {
     "smoke".into()
 }
 fn default_ink_variant() -> String {
-    "xuan".into()
+    "day".into()
 }
 fn default_ink_watermark() -> String {
-    "mountain".into()
+    "leaf".into()
 }
 fn default_workspace() -> String {
     "默认".into()
@@ -68,7 +68,7 @@ fn default_opacity() -> f64 {
     0.98
 }
 fn default_font_size() -> u16 {
-    14
+    16
 }
 
 pub fn content_hash(raw: &str) -> String {
@@ -94,7 +94,7 @@ pub fn serialize_note_markdown(note: &Note) -> Result<String, String> {
         click_through: note.click_through,
         edge_dock: note.edge_dock.clone(),
         opacity: note.opacity,
-        font_size: note.font_size.clamp(12, 24),
+        font_size: note.font_size.clamp(12, 28),
         bounds: note.bounds.clone(),
         archived: note.archived,
         created_at: note.created_at.clone(),
@@ -131,7 +131,7 @@ pub fn parse_note_markdown(raw: &str, file_path: &str, deleted: bool) -> Note {
                     click_through: fm.click_through,
                     edge_dock: fm.edge_dock,
                     opacity: fm.opacity.clamp(0.25, 1.0),
-                    font_size: fm.font_size.clamp(12, 24),
+                    font_size: fm.font_size.clamp(12, 28),
                     bounds: fm.bounds,
                     archived: fm.archived,
                     deleted,

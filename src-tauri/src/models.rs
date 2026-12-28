@@ -50,14 +50,17 @@ impl Default for NoteBounds {
         Self {
             x: 160.0,
             y: 120.0,
-            w: 340.0,
-            h: 400.0,
+            w: 380.0,
+            h: 440.0,
         }
     }
 }
 
 fn default_font_size() -> u16 {
-    14
+    16
+}
+fn default_ui_scale() -> String {
+    "comfortable".into()
 }
 fn default_celadon_watermark() -> String {
     "smoke".into()
@@ -225,7 +228,13 @@ pub struct AppConfig {
     pub default_ink_watermark: String,
     /// kai | song | sans
     pub ink_font_style: String,
-    /// Custom character engraved on the Ink Wash vermilion pin seal (default: 钉)
+    /// Default body font size (px) for newly created notes (12..28, default 16)
+    #[serde(default = "default_font_size")]
+    pub default_font_size: u16,
+    /// Global UI typography scale: compact | comfortable | large
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: String,
+    /// Custom character engraved on the pin seal badge (default: 钉)
     #[serde(default = "default_seal_char")]
     pub seal_char: String,
     /// Display local offline Lunar date & 24 Solar Terms
@@ -257,6 +266,8 @@ impl Default for AppConfig {
             default_ink_variant: "day".into(),
             default_ink_watermark: "leaf".into(),
             ink_font_style: "sans".into(),
+            default_font_size: default_font_size(),
+            ui_scale: default_ui_scale(),
             seal_char: default_seal_char(),
             show_lunar_calendar: true,
             workspaces: default_workspaces(),

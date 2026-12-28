@@ -125,8 +125,8 @@ export function renderNoteCardPngDataUrl(note: Note, sealChar = "钉"): string {
   const width = 680;
   const padX = 48;
   const contentWidth = width - padX * 2;
-  const bodySize = Math.max(15, Math.min(20, (note.font_size || 14) + 2));
-  const lineHeight = Math.round(bodySize * 1.75);
+  const bodySize = Math.max(16, Math.min(24, (note.font_size || 16) + 1));
+  const lineHeight = Math.round(bodySize * 1.8);
 
   const measureCanvas = document.createElement("canvas");
   const mctx = measureCanvas.getContext("2d")!;

@@ -156,9 +156,13 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  // Load any user custom fonts placed in ./data/fonts/
+  // Load custom fonts and apply global UI typography scale across every window
   useEffect(() => {
+    const applyScale = (scale?: string) => {
+      document.documentElement.dataset.uiScale = scale || "comfortable";
+    };
     void api.getConfig().then((cfg) => {
+      applyScale(cfg.ui_scale);
       cfg.custom_fonts.forEach((f) => {
         try {
           const face = new FontFace(f.family, `url("${f.path}")`);
@@ -168,6 +172,14 @@ export const App: React.FC = () => {
         }
       });
     });
+    if (!isTauriRuntime()) return;
+    let unsub: (() => void) | undefined;
+    void listen<AppConfig>("bq://config-changed", (ev) => {
+      applyScale(ev.payload.ui_scale);
+    }).then((u) => {
+      unsub = u;
+    });
+    return () => unsub?.();
   }, []);
 
   if (hash.startsWith("#note/")) {

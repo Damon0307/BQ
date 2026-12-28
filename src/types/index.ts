@@ -9,6 +9,7 @@ export type CeladonWatermark = "smoke" | "bridge" | "rice" | "none";
 export type InkVariant = "day" | "night" | "xuan" | "songyan";
 export type InkWatermark = "leaf" | "cup" | "none" | "mountain" | "bamboo" | "plum";
 export type InkFontStyle = "kai" | "song" | "sans";
+export type UiScale = "compact" | "comfortable" | "large";
 export type EdgeDock = "none" | "top" | "left" | "right";
 export type RepeatRule = "none" | "daily" | "weekdays" | "weekly";
 
@@ -128,6 +129,8 @@ export interface AppConfig {
   default_ink_variant: string;
   default_ink_watermark: string;
   ink_font_style: InkFontStyle | string;
+  default_font_size?: number;
+  ui_scale?: UiScale | string;
   seal_char: string;
   show_lunar_calendar: boolean;
   workspaces: string[];

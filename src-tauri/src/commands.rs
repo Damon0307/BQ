@@ -595,3 +595,21 @@ pub fn save_exported_card_png(
     let guard = state.storage.lock().map_err(|e| e.to_string())?;
     guard.save_exported_png(&title, &bytes)
 }
+
+#[tauri::command]
+pub fn apply_font_size_to_all_notes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    font_size: u16,
+) -> Result<usize, String> {
+    let updated_notes = {
+        let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.apply_font_size_to_all_notes(font_size)?
+    };
+    let count = updated_notes.len();
+    for note in updated_notes {
+        let _ = app.emit("bq://note-updated", &note);
+    }
+    let _ = app.emit("bq://notes-changed", ());
+    Ok(count)
+}

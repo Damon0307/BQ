@@ -58,7 +58,7 @@ function createInitialMockState(): MockState {
       click_through: false,
       edge_dock: "none",
       opacity: 0.98,
-      font_size: 14,
+      font_size: 16,
       bounds: { x: 40, y: 54, w: 350, h: 390 },
       archived: false,
       deleted: false,
@@ -85,7 +85,7 @@ function createInitialMockState(): MockState {
       click_through: false,
       edge_dock: "none",
       opacity: 0.98,
-      font_size: 14,
+      font_size: 16,
       bounds: { x: 416, y: 66, w: 325, h: 345 },
       archived: false,
       deleted: false,
@@ -112,7 +112,7 @@ function createInitialMockState(): MockState {
       click_through: false,
       edge_dock: "none",
       opacity: 0.97,
-      font_size: 14,
+      font_size: 16,
       bounds: { x: 766, y: 80, w: 335, h: 335 },
       archived: false,
       deleted: false,
@@ -139,7 +139,7 @@ function createInitialMockState(): MockState {
       click_through: false,
       edge_dock: "none",
       opacity: 0.96,
-      font_size: 14,
+      font_size: 16,
       bounds: { x: 430, y: 435, w: 330, h: 250 },
       archived: false,
       deleted: false,
@@ -208,6 +208,8 @@ function createInitialMockState(): MockState {
       default_ink_variant: "day",
       default_ink_watermark: "leaf",
       ink_font_style: "sans",
+      default_font_size: 16,
+      ui_scale: "comfortable",
       seal_char: "钉",
       show_lunar_calendar: true,
       workspaces: ["默认", "工作", "生活", "灵感"],
@@ -319,7 +321,7 @@ export const api = {
       click_through: false,
       edge_dock: "none",
       opacity: 0.98,
-      font_size: 14,
+      font_size: 16,
       bounds: { x: 100 + offset, y: 90 + offset, w: 340, h: 370 },
       archived: false,
       deleted: false,
@@ -829,5 +831,21 @@ export const api = {
     a.download = `${title || "bq-note"}.png`;
     a.click();
     return `${title || "bq-note"}.png`;
+  },
+
+  async applyFontSizeToAllNotes(fontSize: number): Promise<number> {
+    if (isTauriRuntime()) {
+      return invoke<number>("apply_font_size_to_all_notes", { fontSize });
+    }
+    const st = loadMock();
+    let count = 0;
+    st.notes.forEach((n) => {
+      if (!n.deleted && n.font_size !== fontSize) {
+        n.font_size = fontSize;
+        count++;
+      }
+    });
+    saveMock(st);
+    return count;
   },
 };
