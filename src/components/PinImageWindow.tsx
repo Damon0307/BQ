@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { StickyNote, X } from "lucide-react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, isTauriRuntime } from "../lib/api";
+import { api } from "../lib/api";
+import { startWindowDragSafely } from "../lib/window";
 
 interface PinImageWindowProps {
   assetRef: string;
@@ -17,7 +17,7 @@ export const PinImageWindow: React.FC<PinImageWindowProps> = ({ assetRef }) => {
   const [scale, setScale] = useState(1);
 
   useEffect(() => {
-    void api.readAssetDataUrl(assetRef).then(setSrc);
+    void api.readAssetDataUrl(assetRef).then(setSrc).catch(() => {});
   }, [assetRef]);
 
   const handleWheel = (e: React.WheelEvent) => {
@@ -31,33 +31,24 @@ export const PinImageWindow: React.FC<PinImageWindowProps> = ({ assetRef }) => {
     }
   };
 
-  const handleDrag = async (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest(".bq-no-drag")) return;
-    if (isTauriRuntime()) {
-      try {
-        await getCurrentWindow().startDragging();
-      } catch {
-        // ignore
-      }
-    }
-  };
-
   const handleClose = async () => {
-    if (isTauriRuntime()) {
-      await getCurrentWindow().close();
-    }
+    await api.closeCurrentWindow();
   };
 
   const handleConvertToNote = async () => {
-    await api.pinImageToNote(assetRef);
-    await handleClose();
+    try {
+      await api.pinImageToNote(assetRef);
+      await handleClose();
+    } catch {
+      // ignore conversion failure so window remains closable
+    }
   };
 
   return (
     <div
       className="group relative flex h-full w-full cursor-move items-center justify-center overflow-hidden rounded-lg border-2 border-[#b83b2e]/70 bg-black/5 shadow-2xl"
       style={{ opacity }}
-      onMouseDown={handleDrag}
+      onMouseDown={(e) => void startWindowDragSafely(e)}
       onWheel={handleWheel}
       onDoubleClick={() => void handleConvertToNote()}
       title="拖拽移动 · 滚轮缩放 · Ctrl+滚轮调透明 · 双击转为图文便签"
@@ -75,13 +66,16 @@ export const PinImageWindow: React.FC<PinImageWindowProps> = ({ assetRef }) => {
       )}
 
       {/* Hover Floating Controls */}
-      <div className="bq-no-drag absolute top-1.5 right-1.5 flex items-center gap-1 rounded-md bg-black/65 px-1.5 py-1 text-[11px] text-white opacity-0 backdrop-blur-sm transition group-hover:opacity-100">
+      <div
+        className="bq-no-drag absolute top-1.5 right-1.5 flex items-center gap-1 rounded-md bg-black/65 px-1.5 py-1 text-[11px] text-white opacity-0 backdrop-blur-sm transition group-hover:opacity-100"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
         <span className="px-1 font-mono text-[10px]">{Math.round(scale * 100)}%</span>
         <button
           type="button"
           onClick={() => void handleConvertToNote()}
           title="转为图文便签"
-          className="rounded p-1 hover:bg-white/20 cursor-pointer"
+          className="cursor-pointer rounded p-1 hover:bg-white/20"
         >
           <StickyNote size={12} />
         </button>
@@ -89,7 +83,7 @@ export const PinImageWindow: React.FC<PinImageWindowProps> = ({ assetRef }) => {
           type="button"
           onClick={() => void handleClose()}
           title="关闭贴图"
-          className="rounded p-1 hover:bg-red-500/60 cursor-pointer"
+          className="cursor-pointer rounded p-1 hover:bg-red-500/60"
         >
           <X size={12} />
         </button>

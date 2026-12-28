@@ -46,7 +46,7 @@ export const RevisionDrawer: React.FC<RevisionDrawerProps> = ({
 
   return (
     <div
-      className="bq-no-drag absolute inset-0 z-30 flex flex-col"
+      className="bq-no-drag absolute inset-x-0 top-11 bottom-0 z-30 flex flex-col"
       style={{ background: "var(--bq-bg)" }}
     >
       <div
@@ -105,7 +105,7 @@ export const RevisionDrawer: React.FC<RevisionDrawerProps> = ({
             })}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-[11px] leading-relaxed">
+          <div className="bq-selectable min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-[11px] leading-relaxed">
             <div className="mb-1.5 text-[10px] opacity-60">
               红底为该历史版本独有行，绿底为当前版本新增行：
             </div>

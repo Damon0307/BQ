@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CornerDownLeft, Sparkles, StickyNote, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isTauriRuntime } from "../lib/api";
 import { AppConfig, Note } from "../types";
 
@@ -26,22 +25,39 @@ export const QuickCaptureBar: React.FC<QuickCaptureBarProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    void api.getConfig().then(setConfig);
+    let cancelled = false;
+    void api
+      .getConfig()
+      .then((cfg) => {
+        if (!cancelled) setConfig(cfg);
+      })
+      .catch(() => {});
     requestAnimationFrame(() => inputRef.current?.focus());
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime()) {
+      return () => {
+        cancelled = true;
+      };
+    }
     let unsub: (() => void) | undefined;
     void listen("bq://quick-capture-focus", () => {
       requestAnimationFrame(() => inputRef.current?.focus());
     }).then((u) => {
-      unsub = u;
+      if (cancelled) {
+        u();
+      } else {
+        unsub = u;
+      }
     });
-    return () => unsub?.();
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
   }, []);
 
   const dismiss = async () => {
     setText("");
     if (isTauriRuntime()) {
-      await getCurrentWindow().hide();
+      await api.closeCurrentWindow();
     } else {
       onClose?.();
     }
@@ -55,6 +71,8 @@ export const QuickCaptureBar: React.FC<QuickCaptureBarProps> = ({
       setText("");
       onCaptured?.(note);
       if (!isTauriRuntime()) onClose?.();
+    } catch (err) {
+      console.error("Quick capture failed:", err);
     } finally {
       setSubmitting(false);
     }

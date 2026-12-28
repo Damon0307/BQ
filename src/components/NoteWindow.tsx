@@ -21,10 +21,10 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isTauriRuntime } from "../lib/api";
 import { renderNoteCardPngDataUrl } from "../lib/exportCard";
 import { getTodoStats, sortCompletedTodosToBottom } from "../lib/markdown";
+import { startWindowDragSafely } from "../lib/window";
 import { InkFontStyle, Note, NoteUpdatePayload, Reminder } from "../types";
 import {
   CeladonSmokeDecorations,
@@ -90,6 +90,12 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const [dockPeeking, setDockPeeking] = useState(false);
 
   const saveTimerRef = useRef<number | null>(null);
+  const dockTimerRef = useRef<number | null>(null);
+  const dirtyRef = useRef(false);
+  const lastNoteIdRef = useRef(note.id);
+  const lastUnlockedRef = useRef(note.is_unlocked);
+  const latestDraftRef = useRef({ title: note.title, content: note.content });
+
   const isCeladon = note.skin === "classic-paper";
   const isTibetSnow = note.skin === "tibet-snow";
   const pinSealText = (sealChar || "钉").trim().slice(0, 1) || "钉";
@@ -98,10 +104,56 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const hasActiveOverlay =
     showSkinPicker || showReminder || showRevisions || lockModal !== null || showTagInput;
 
+  const commitUpdate = async (patch: Omit<NoteUpdatePayload, "id">) => {
+    try {
+      const updated = await api.updateNote({ id: note.id, ...patch });
+      onUpdated(updated);
+    } catch (err) {
+      console.error("Failed to update note:", err);
+    }
+  };
+
+  const flushPendingSave = () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!dirtyRef.current) return;
+    const draft = latestDraftRef.current;
+    dirtyRef.current = false;
+    void commitUpdate({ title: draft.title, content: draft.content });
+  };
+
+  // Sync external updates without clobbering active typing or cursor position
   useEffect(() => {
-    setTitle(note.title);
-    setContent(note.content);
+    const idChanged = lastNoteIdRef.current !== note.id;
+    const lockChanged = lastUnlockedRef.current !== note.is_unlocked;
+    if (idChanged || lockChanged || !dirtyRef.current) {
+      lastNoteIdRef.current = note.id;
+      lastUnlockedRef.current = note.is_unlocked;
+      dirtyRef.current = false;
+      latestDraftRef.current = { title: note.title, content: note.content };
+      setTitle(note.title);
+      setContent(note.content);
+    }
   }, [note.id, note.title, note.content, note.is_unlocked]);
+
+  // Flush pending edits on window blur and clean up timers on unmount
+  useEffect(() => {
+    const onBlur = () => flushPendingSave();
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("blur", onBlur);
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (dockTimerRef.current) {
+        window.clearTimeout(dockTimerRef.current);
+        dockTimerRef.current = null;
+      }
+    };
+  }, [note.id]);
 
   // Close open popovers on Escape & allow Ctrl++ / Ctrl+- font size zoom
   useEffect(() => {
@@ -125,15 +177,15 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [showSkinPicker, showReminder, note.id, note.font_size]);
 
-  const commitUpdate = async (patch: Omit<NoteUpdatePayload, "id">) => {
-    const updated = await api.updateNote({ id: note.id, ...patch });
-    onUpdated(updated);
-  };
-
   const scheduleContentSave = (nextTitle: string, nextContent: string) => {
+    dirtyRef.current = true;
+    latestDraftRef.current = { title: nextTitle, content: nextContent };
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
-      void commitUpdate({ title: nextTitle, content: nextContent });
+      saveTimerRef.current = null;
+      const draft = latestDraftRef.current;
+      dirtyRef.current = false;
+      void commitUpdate({ title: draft.title, content: draft.content });
     }, 420);
   };
 
@@ -146,19 +198,19 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   };
 
   const handleHeaderMouseDown = async (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest(".bq-no-drag")) return;
     if (isStandaloneWindow && isTauriRuntime()) {
-      try {
-        await getCurrentWindow().startDragging();
-      } catch {
-        // ignore drag cancel
-      }
-    } else if (onStartDragPreview) {
+      await startWindowDragSafely(e);
+    } else if (
+      onStartDragPreview &&
+      e.button === 0 &&
+      !(e.target as HTMLElement | null)?.closest(".bq-no-drag, button, input")
+    ) {
       onStartDragPreview(e);
     }
   };
 
   const handleToggleCollapse = () => {
+    flushPendingSave();
     setShowSkinPicker(false);
     setShowReminder(false);
     void commitUpdate({ collapsed: !note.collapsed });
@@ -167,25 +219,40 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const handleCycleEdgeDock = async () => {
     const order = ["none", "top", "left", "right"];
     const next = order[(order.indexOf(note.edge_dock) + 1) % order.length];
+    if (dockTimerRef.current) {
+      window.clearTimeout(dockTimerRef.current);
+      dockTimerRef.current = null;
+    }
+    setDockPeeking(false);
     await commitUpdate({ edge_dock: next });
     if (next !== "none") {
-      await api.dockNoteWindow(note.id, next, false);
+      try {
+        await api.dockNoteWindow(note.id, next, false);
+      } catch {
+        // ignore dock failure
+      }
     }
   };
 
   const handleMouseLeaveDock = () => {
     // Never auto-hide while the user has a popover/drawer open
-    if (hasActiveOverlay) return;
-    if (note.edge_dock !== "none") {
+    if (hasActiveOverlay || note.edge_dock === "none") return;
+    if (dockTimerRef.current) window.clearTimeout(dockTimerRef.current);
+    dockTimerRef.current = window.setTimeout(() => {
+      dockTimerRef.current = null;
       setDockPeeking(true);
-      void api.dockNoteWindow(note.id, note.edge_dock, true);
-    }
+      void api.dockNoteWindow(note.id, note.edge_dock, true).catch(() => {});
+    }, 250);
   };
 
   const handleMouseEnterDock = () => {
+    if (dockTimerRef.current) {
+      window.clearTimeout(dockTimerRef.current);
+      dockTimerRef.current = null;
+    }
     if (dockPeeking && note.edge_dock !== "none") {
       setDockPeeking(false);
-      void api.dockNoteWindow(note.id, note.edge_dock, false);
+      void api.dockNoteWindow(note.id, note.edge_dock, false).catch(() => {});
     }
   };
 
@@ -209,16 +276,22 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const handleSinkCompletedTodos = async () => {
     const sorted = sortCompletedTodosToBottom(content);
     if (sorted !== content) {
+      latestDraftRef.current = { title, content: sorted };
+      dirtyRef.current = false;
       setContent(sorted);
       await commitUpdate({ content: sorted });
     }
   };
 
   const handleCopyMarkdown = async () => {
-    const md = `# ${title}\n\n${content}`;
-    await api.copyTextToClipboard(md);
-    setCopiedMd(true);
-    window.setTimeout(() => setCopiedMd(false), 1400);
+    try {
+      const md = `# ${title}\n\n${content}`;
+      await api.copyTextToClipboard(md);
+      setCopiedMd(true);
+      window.setTimeout(() => setCopiedMd(false), 1400);
+    } catch (err) {
+      console.error("Failed to copy markdown:", err);
+    }
   };
 
   const handleExportPngCard = async () => {
@@ -236,21 +309,34 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   };
 
   const handleOpenWikiLink = async (targetTitle: string) => {
-    const target = await api.openNoteByTitle(targetTitle);
-    onOpenLinkedNote?.(target);
+    try {
+      const target = await api.openNoteByTitle(targetTitle);
+      onOpenLinkedNote?.(target);
+    } catch (err) {
+      console.error("Failed to open wikilink:", err);
+    }
   };
 
   const handleClose = async () => {
+    try {
+      flushPendingSave();
+    } catch {
+      // never block closing on save failure
+    }
     if (isStandaloneWindow && isTauriRuntime()) {
-      await getCurrentWindow().close();
+      await api.closeCurrentWindow();
     } else {
       onClosePreview?.();
     }
   };
 
   const handleDelete = async () => {
-    await api.softDeleteNote(note.id);
-    onDeleted(note.id);
+    try {
+      await api.softDeleteNote(note.id);
+      onDeleted(note.id);
+    } catch (err) {
+      console.error("Failed to delete note:", err);
+    }
   };
 
   return (
@@ -345,7 +431,10 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         </div>
 
         {/* Compact Action Controls */}
-        <div className="bq-no-drag flex shrink-0 items-center gap-0.5">
+        <div
+          className="bq-no-drag flex shrink-0 items-center gap-0.5"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
           <button
             type="button"
             onClick={() => setMode((m) => (m === "edit" ? "preview" : "edit"))}
@@ -615,41 +704,41 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
           {/* Slim Bottom Status & Power-User Bar */}
           <footer
-            className="bq-no-drag relative z-10 flex items-center justify-between border-t px-3 py-1.5 text-xs"
+            className="bq-no-drag relative z-10 flex items-center justify-between gap-1 overflow-hidden border-t px-2 py-1.5 text-[11px]"
             style={{
               borderColor: "var(--bq-border)",
               color: "var(--bq-text-muted)",
               background: "var(--bq-surface)",
             }}
           >
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={() => void commitUpdate({ click_through: !note.click_through })}
                 title="鼠标穿透模式（桌面贴纸，按 Alt+Shift+T 或托盘解除）"
-                className="flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-black/10 cursor-pointer"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 transition hover:bg-black/10 cursor-pointer"
                 style={
                   note.click_through
                     ? { color: "var(--bq-accent)", background: "var(--bq-accent-soft)" }
                     : undefined
                 }
               >
-                <Ghost size={13} />
+                <Ghost size={13} className="shrink-0" />
                 <span>{note.click_through ? "穿透中" : "穿透"}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => void handleCycleEdgeDock()}
-                title="拖近屏幕边缘会自动贴边，也可手动切换（无/顶/左/右）"
-                className="flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-black/10 cursor-pointer"
+                title="点击切换窗口贴边自动隐藏（无 / 顶 / 左 / 右）"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 transition hover:bg-black/10 cursor-pointer"
                 style={
                   note.edge_dock !== "none"
                     ? { color: "var(--bq-accent)", background: "var(--bq-accent-soft)" }
                     : undefined
                 }
               >
-                <PanelTop size={13} />
+                <PanelTop size={13} className="shrink-0" />
                 <span>
                   {note.edge_dock === "none"
                     ? "贴边"
@@ -663,7 +752,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
               {/* Quick A- / A+ font size stepper available in both Preview & Edit modes */}
               <div
-                className="flex items-center rounded border px-0.5 font-mono text-[11px]"
+                className="flex shrink-0 items-center whitespace-nowrap rounded border px-0.5 font-mono text-[11px]"
                 style={{ borderColor: "var(--bq-border)" }}
                 title="快捷调整字号（也可按 Ctrl++ / Ctrl+-）"
               >
@@ -674,7 +763,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                       font_size: Math.max(12, (note.font_size || 16) - 1),
                     })
                   }
-                  className="px-1 py-0.5 hover:bg-black/10 cursor-pointer"
+                  className="shrink-0 px-1 py-0.5 hover:bg-black/10 cursor-pointer"
                 >
                   A-
                 </button>
@@ -686,7 +775,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                       font_size: Math.min(28, (note.font_size || 16) + 1),
                     })
                   }
-                  className="px-1 py-0.5 hover:bg-black/10 cursor-pointer"
+                  className="shrink-0 px-1 py-0.5 hover:bg-black/10 cursor-pointer"
                 >
                   A+
                 </button>
@@ -697,7 +786,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                   type="button"
                   onClick={() => void handleSinkCompletedTodos()}
                   title="点击一键将已完成待办沉底"
-                  className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs transition hover:bg-black/10 cursor-pointer"
+                  className="flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] transition hover:bg-black/10 cursor-pointer"
                   style={{
                     color:
                       todoStats.done === todoStats.total
@@ -705,13 +794,13 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                         : "var(--bq-text-muted)",
                   }}
                 >
-                  <ArrowDownWideNarrow size={12} />
+                  <ArrowDownWideNarrow size={12} className="shrink-0" />
                   {todoStats.done}/{todoStats.total}
                 </button>
               )}
             </div>
 
-            <div className="flex items-center gap-0.5">
+            <div className="flex shrink-0 items-center gap-0.5">
               {exportedHint ? (
                 <span className="px-1 text-xs" style={{ color: "var(--bq-accent)" }}>
                   {exportedHint}

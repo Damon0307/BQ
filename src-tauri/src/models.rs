@@ -255,6 +255,8 @@ pub struct AppConfig {
     pub portable_dir: String,
     #[serde(default)]
     pub custom_fonts: Vec<CustomFontInfo>,
+    #[serde(default)]
+    pub welcome_unpinned_v1: bool,
 }
 
 impl Default for AppConfig {
@@ -281,6 +283,7 @@ impl Default for AppConfig {
             shortcuts: ShortcutConfig::default(),
             portable_dir: String::new(),
             custom_fonts: Vec::new(),
+            welcome_unpinned_v1: false,
         }
     }
 }

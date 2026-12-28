@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { X } from "lucide-react";
 import { api, isTauriRuntime } from "./lib/api";
+import { startWindowDragSafely } from "./lib/window";
 import { AppConfig, ClipboardItem, Note, Reminder } from "./types";
 import { CaptureOverlay } from "./components/CaptureOverlay";
 import { ClipboardPanel } from "./components/ClipboardPanel";
@@ -12,39 +12,69 @@ import { NoteWindow } from "./components/NoteWindow";
 import { PinImageWindow } from "./components/PinImageWindow";
 import { QuickCaptureBar } from "./components/QuickCaptureBar";
 
+function isEditableOrSelectable(target: EventTarget | null): boolean {
+  const el = target instanceof HTMLElement ? target : null;
+  return Boolean(
+    el?.closest('input, textarea, [contenteditable="true"], .bq-selectable')
+  );
+}
+
 const StandaloneNoteView: React.FC<{ noteId: string }> = ({ noteId }) => {
   const [note, setNote] = useState<Note | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [allTitles, setAllTitles] = useState<string[]>([]);
   const [reminder, setReminder] = useState<Reminder | null>(null);
   const [alerting, setAlerting] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const load = async () => {
-    const [n, cfg, rems, allNotes] = await Promise.all([
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setLoadError(null);
+    void Promise.all([
       api.getNote(noteId),
       api.getConfig(),
       api.listReminders(),
       api.listNotes(false),
-    ]);
-    setNote(n);
-    setConfig(cfg);
-    setAllTitles(allNotes.map((item) => item.title));
-    setReminder(rems.find((r) => r.note_id === noteId && r.enabled) ?? null);
-  };
-
-  useEffect(() => {
-    void load();
+    ])
+      .then(([n, cfg, rems, allNotes]) => {
+        if (cancelled) return;
+        setNote(n);
+        if (!n) {
+          setLoadError("未找到该便签（可能已被删除或移动）。");
+        }
+        setConfig(cfg);
+        setAllTitles(allNotes.map((item) => item.title));
+        setReminder(rems.find((r) => r.note_id === noteId && r.enabled) ?? null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoadError(err instanceof Error ? err.message : "加载便签失败");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [noteId]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let cancelled = false;
     let unsubs: (() => void)[] = [];
     void Promise.all([
       listen<Note>("bq://note-updated", (ev) => {
         if (ev.payload.id === noteId) setNote(ev.payload);
       }),
       listen("bq://notes-changed", () => {
-        void api.listNotes(false).then((list) => setAllTitles(list.map((i) => i.title)));
+        void api
+          .listNotes(false)
+          .then((list) => {
+            if (!cancelled) setAllTitles(list.map((i) => i.title));
+          })
+          .catch(() => {});
       }),
       listen<AppConfig>("bq://config-changed", (ev) => {
         setConfig(ev.payload);
@@ -56,15 +86,65 @@ const StandaloneNoteView: React.FC<{ noteId: string }> = ({ noteId }) => {
         }
       }),
     ]).then((list) => {
-      unsubs = list;
+      if (cancelled) {
+        list.forEach((u) => u());
+      } else {
+        unsubs = list;
+      }
     });
-    return () => unsubs.forEach((u) => u());
+    return () => {
+      cancelled = true;
+      unsubs.forEach((u) => u());
+    };
   }, [noteId]);
 
-  if (!note) {
+  if (loading || !note) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center text-xs opacity-60">
-        正在加载便签...
+      <div className="h-screen w-screen p-0.5">
+        <div
+          className="bq-skin flex h-full w-full flex-col overflow-hidden"
+          data-skin={config?.default_skin ?? "classic-paper"}
+          data-paper={config?.default_paper_color ?? "celadon"}
+          data-ink-variant={config?.default_ink_variant ?? "glacier"}
+        >
+          <header
+            className="bq-drag-region flex h-11 shrink-0 cursor-move items-center justify-between border-b px-3 text-sm font-semibold"
+            style={{
+              background: "var(--bq-bg-header)",
+              borderColor: "var(--bq-border)",
+              color: "var(--bq-text)",
+            }}
+            onMouseDown={(e) => void startWindowDragSafely(e)}
+          >
+            <span className="truncate">{loading ? "正在加载便签..." : "便签不可用"}</span>
+            <button
+              type="button"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => void api.closeCurrentWindow()}
+              title="关闭窗口"
+              className="bq-no-drag cursor-pointer rounded p-1.5 opacity-80 transition hover:bg-black/10 hover:opacity-100"
+            >
+              <X size={15} />
+            </button>
+          </header>
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center text-xs">
+            <div className="opacity-75">
+              {loading ? "正在读取本地便签内容..." : loadError || "未能加载该便签"}
+            </div>
+            <button
+              type="button"
+              onClick={() => void api.closeCurrentWindow()}
+              className="bq-no-drag cursor-pointer rounded-lg border px-3.5 py-1.5 text-xs font-medium transition hover:bg-black/10"
+              style={{
+                borderColor: "var(--bq-border)",
+                background: "var(--bq-surface)",
+                color: "var(--bq-text)",
+              }}
+            >
+              关闭窗口
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -82,9 +162,7 @@ const StandaloneNoteView: React.FC<{ noteId: string }> = ({ noteId }) => {
         isStandaloneWindow
         onUpdated={setNote}
         onDeleted={() => {
-          if (isTauriRuntime()) {
-            void getCurrentWindow().close();
-          }
+          void api.closeCurrentWindow();
         }}
         onReminderSaved={setReminder}
         onReminderDeleted={() => setReminder(null)}
@@ -98,9 +176,13 @@ const StandaloneClipboardView: React.FC = () => {
   const [config, setConfig] = useState<AppConfig | null>(null);
 
   const refresh = async () => {
-    const [list, cfg] = await Promise.all([api.listClipboard(), api.getConfig()]);
-    setItems(list);
-    setConfig(cfg);
+    try {
+      const [list, cfg] = await Promise.all([api.listClipboard(), api.getConfig()]);
+      setItems(list);
+      setConfig(cfg);
+    } catch {
+      // ignore transient IPC error
+    }
   };
 
   useEffect(() => {
@@ -112,24 +194,22 @@ const StandaloneClipboardView: React.FC = () => {
       className="bq-skin flex h-screen w-screen flex-col"
       data-skin={config?.default_skin ?? "classic-paper"}
       data-paper={config?.default_paper_color ?? "celadon"}
-      data-ink-variant={config?.default_ink_variant ?? "day"}
+      data-ink-variant={config?.default_ink_variant ?? "glacier"}
     >
       <header
-        className="bq-drag-region flex h-10 shrink-0 items-center justify-between border-b px-3 text-xs font-semibold"
+        className="bq-drag-region flex h-10 shrink-0 cursor-move items-center justify-between border-b px-3 text-xs font-semibold"
         style={{
           background: "var(--bq-bg-header)",
           borderColor: "var(--bq-border)",
         }}
-        onMouseDown={async (e) => {
-          if ((e.target as HTMLElement).closest(".bq-no-drag")) return;
-          if (isTauriRuntime()) await getCurrentWindow().startDragging();
-        }}
+        onMouseDown={(e) => void startWindowDragSafely(e)}
       >
         <span>BQ 剪贴板历史 · 一键转桌面便签</span>
         <button
           type="button"
-          onClick={() => isTauriRuntime() && void getCurrentWindow().hide()}
-          className="bq-no-drag rounded p-1 hover:bg-black/10 cursor-pointer"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => void api.closeCurrentWindow()}
+          className="bq-no-drag cursor-pointer rounded p-1 hover:bg-black/10"
         >
           <X size={14} />
         </button>
@@ -139,7 +219,7 @@ const StandaloneClipboardView: React.FC = () => {
           items={items}
           onRefresh={() => void refresh()}
           onConvertedToNote={() => {
-            if (isTauriRuntime()) void getCurrentWindow().hide();
+            void api.closeCurrentWindow();
           }}
         />
       </div>
@@ -156,30 +236,77 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  // Prevent browser context menu and accidental Ctrl+A / F5 / Ctrl+R / Ctrl+P on UI chrome
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      if (!isEditableOrSelectable(e.target)) {
+        e.preventDefault();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (e.key === "F5") {
+        e.preventDefault();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (key === "r" || key === "p")) {
+        e.preventDefault();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === "a") {
+        if (!isEditableOrSelectable(document.activeElement) && !isEditableOrSelectable(e.target)) {
+          e.preventDefault();
+        }
+      }
+    };
+    window.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
   // Load custom fonts and apply global UI typography scale across every window
   useEffect(() => {
+    let cancelled = false;
     const applyScale = (scale?: string) => {
       document.documentElement.dataset.uiScale = scale || "comfortable";
     };
-    void api.getConfig().then((cfg) => {
-      applyScale(cfg.ui_scale);
-      cfg.custom_fonts.forEach((f) => {
-        try {
-          const face = new FontFace(f.family, `url("${f.path}")`);
-          void face.load().then((loaded) => document.fonts.add(loaded));
-        } catch {
-          // ignore invalid font
-        }
-      });
-    });
-    if (!isTauriRuntime()) return;
+    void api
+      .getConfig()
+      .then((cfg) => {
+        if (cancelled) return;
+        applyScale(cfg.ui_scale);
+        cfg.custom_fonts.forEach((f) => {
+          try {
+            const face = new FontFace(f.family, `url("${f.path}")`);
+            void face.load().then((loaded) => document.fonts.add(loaded));
+          } catch {
+            // ignore invalid font
+          }
+        });
+      })
+      .catch(() => {});
+    if (!isTauriRuntime()) {
+      return () => {
+        cancelled = true;
+      };
+    }
     let unsub: (() => void) | undefined;
     void listen<AppConfig>("bq://config-changed", (ev) => {
       applyScale(ev.payload.ui_scale);
     }).then((u) => {
-      unsub = u;
+      if (cancelled) {
+        u();
+      } else {
+        unsub = u;
+      }
     });
-    return () => unsub?.();
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
   }, []);
 
   if (hash.startsWith("#note/")) {

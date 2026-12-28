@@ -143,7 +143,7 @@ export const DesktopPreviewStage: React.FC = () => {
           <span className="rounded bg-[#1d7569] px-1.5 py-0.5 font-serif font-bold text-[#f5fbf8]">
             {config?.seal_char || "笺"}
           </span>
-          <span className="font-semibold">BQ v0.3.4 便携便签 · 桌面预览工作台</span>
+          <span className="font-semibold">BQ v0.3.5 便携便签 · 桌面预览工作台</span>
         </div>
 
         <div className="flex items-center gap-1.5">

@@ -5,14 +5,19 @@ use crate::models::{
 use crate::portable::set_windows_autostart;
 use crate::win32::set_click_through;
 use crate::windows::{
-    apply_edge_dock, arrange_desktop_notes, note_window_label, open_or_focus_clipboard,
-    open_or_focus_hub, open_or_focus_note_window, open_or_focus_quick_capture,
-    open_pin_image_window, set_note_window_collapsed, start_screen_capture,
-    switch_desktop_workspace, toggle_all_notes, toggle_boss_key, unlock_all_click_through,
-    AppState,
+    apply_edge_dock, arrange_desktop_notes, close_window_safe, note_window_label,
+    open_or_focus_clipboard, open_or_focus_hub, open_or_focus_note_window,
+    open_or_focus_quick_capture, open_pin_image_window, set_note_window_collapsed,
+    start_screen_capture, switch_desktop_workspace, toggle_all_notes, toggle_boss_key,
+    unlock_all_click_through, AppState,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use tauri::{AppHandle, Emitter, Manager, State};
+
+#[tauri::command]
+pub fn close_current_window(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    close_window_safe(&app, window.label())
+}
 
 #[tauri::command]
 pub fn list_notes(state: State<'_, AppState>, include_deleted: Option<bool>) -> Result<Vec<Note>, String> {
@@ -87,9 +92,7 @@ pub fn soft_delete_note(app: AppHandle, state: State<'_, AppState>, id: String) 
         guard.soft_delete_note(&id)?;
     }
     let label = note_window_label(&id);
-    if let Some(win) = app.get_webview_window(&label) {
-        let _ = win.close();
-    }
+    let _ = close_window_safe(&app, &label);
     let _ = app.emit("bq://notes-changed", ());
     Ok(())
 }
@@ -439,9 +442,7 @@ pub fn finish_capture_pin(
     if let Ok(mut cap) = state.capture.lock() {
         cap.clear();
     }
-    if let Some(overlay) = app.get_webview_window("capture-overlay") {
-        let _ = overlay.close();
-    }
+    let _ = close_window_safe(&app, "capture-overlay");
     open_pin_image_window(&app, &asset_rel, w as f64, h as f64, screen_x, screen_y)?;
     Ok(asset_rel)
 }
@@ -451,9 +452,7 @@ pub fn cancel_capture_pin(app: AppHandle, state: State<'_, AppState>) -> Result<
     if let Ok(mut cap) = state.capture.lock() {
         cap.clear();
     }
-    if let Some(overlay) = app.get_webview_window("capture-overlay") {
-        let _ = overlay.close();
-    }
+    let _ = close_window_safe(&app, "capture-overlay");
     Ok(())
 }
 
@@ -491,6 +490,9 @@ pub fn save_config(
         let guard = state.storage.lock().map_err(|e| e.to_string())?;
         guard.save_config(&config)?
     };
+    state
+        .clipboard_cfg
+        .update(saved.clipboard_monitor_enabled, saved.clipboard_max_items);
     crate::reload_shortcuts(&app, &state);
     let _ = app.emit("bq://config-changed", &saved);
     Ok(saved)

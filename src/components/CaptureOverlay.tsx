@@ -53,6 +53,7 @@ export const CaptureOverlay: React.FC = () => {
     <div
       className="relative h-screen w-screen cursor-crosshair select-none overflow-hidden bg-black/45"
       onMouseDown={(e) => {
+        if (e.button !== 0) return;
         setStart({ x: e.clientX, y: e.clientY });
         setCurrent({ x: e.clientX, y: e.clientY });
       }}

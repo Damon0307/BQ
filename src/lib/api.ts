@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AppConfig,
   BackupInfo,
@@ -51,7 +52,7 @@ function createInitialMockState(): MockState {
       ink_watermark: "none",
       workspace: "默认",
       tags: ["欢迎", "青瓦炊烟"],
-      pinned: true,
+      pinned: false,
       locked: false,
       is_unlocked: true,
       collapsed: false,
@@ -59,7 +60,7 @@ function createInitialMockState(): MockState {
       edge_dock: "none",
       opacity: 0.98,
       font_size: 16,
-      bounds: { x: 40, y: 54, w: 350, h: 390 },
+      bounds: { x: 40, y: 54, w: 380, h: 390 },
       archived: false,
       deleted: false,
       file_path: "./data/notes/青瓦炊烟-celadon01.md",
@@ -847,5 +848,29 @@ export const api = {
     });
     saveMock(st);
     return count;
+  },
+
+  async closeCurrentWindow(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    try {
+      await invoke("close_current_window");
+      return;
+    } catch {
+      // Fall back to direct window APIs if IPC command fails.
+    }
+    try {
+      const win = getCurrentWindow();
+      const label = win.label;
+      await win.hide();
+      if (!["hub", "quick-capture", "clipboard-panel"].includes(label)) {
+        try {
+          await win.destroy();
+        } catch {
+          await win.close();
+        }
+      }
+    } catch {
+      // ignore final fallback error
+    }
   },
 };

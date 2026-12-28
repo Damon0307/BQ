@@ -12,17 +12,18 @@ pub mod win32;
 pub mod windows;
 
 use capture::PendingCapture;
+use clipboard::ClipboardRuntimeConfig;
 use models::SkinId;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use storage::StorageEngine;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use windows::{
-    arrange_desktop_notes, open_or_focus_clipboard, open_or_focus_hub, open_or_focus_note_window,
-    open_or_focus_quick_capture, spawn_geometry_saver, start_screen_capture, toggle_all_notes,
-    toggle_boss_key, unlock_all_click_through, AppState,
+    arrange_desktop_notes, attach_hub_close_handler, open_or_focus_clipboard, open_or_focus_hub,
+    open_or_focus_note_window, open_or_focus_quick_capture, spawn_geometry_saver,
+    start_screen_capture, toggle_all_notes, toggle_boss_key, unlock_all_click_through, AppState,
 };
 
 pub fn reload_shortcuts(app: &tauri::AppHandle, state: &AppState) {
@@ -135,7 +136,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("BQ 便携便签 v0.3.4")
+        .tooltip("BQ 便携便签 v0.3.5")
         .on_menu_event(|app_handle, event| {
             let state = app_handle.state::<AppState>();
             match event.id.as_ref() {
@@ -213,9 +214,17 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let storage = StorageEngine::open(None).expect("Failed to initialize BQ portable storage");
+    let init_cfg = storage.load_config();
+    let clipboard_cfg = Arc::new(ClipboardRuntimeConfig::new(
+        init_cfg.clipboard_monitor_enabled,
+        init_cfg.clipboard_max_items,
+    ));
     let notes_dir = storage.paths.notes_dir.clone();
     let storage_arc = Arc::new(Mutex::new(storage));
-    let geom_tx = spawn_geometry_saver(Arc::clone(&storage_arc));
+    let app_handle_slot = Arc::new(OnceLock::new());
+    let geom_tx = spawn_geometry_saver(Arc::clone(&app_handle_slot), Arc::clone(&storage_arc));
+    let clipboard_cfg_for_monitor = Arc::clone(&clipboard_cfg);
+    let start_minimized = std::env::args().any(|a| a == "--minimized");
 
     let app_state = AppState {
         storage: Arc::clone(&storage_arc),
@@ -224,6 +233,7 @@ pub fn run() {
         boss_active: Arc::new(Mutex::new(false)),
         notes_visible: Arc::new(Mutex::new(true)),
         geom_tx,
+        clipboard_cfg,
     };
 
     tauri::Builder::default()
@@ -233,10 +243,15 @@ pub fn run() {
         .manage(app_state)
         .setup(move |app| {
             let handle = app.handle().clone();
+            let _ = app_handle_slot.set(handle.clone());
             let state = app.state::<AppState>();
 
             if let Some(hub) = app.get_webview_window("hub") {
                 win32::apply_windows_window_polish(&hub);
+                attach_hub_close_handler(&hub);
+                if start_minimized {
+                    let _ = hub.hide();
+                }
             }
 
             let _ = setup_tray(app);
@@ -245,7 +260,11 @@ pub fn run() {
             // Spawn background services: .md watcher, reminder + auto-relock ticker, clipboard monitor
             watcher::spawn_notes_watcher(handle.clone(), Arc::clone(&storage_arc), notes_dir);
             reminder::spawn_reminder_scheduler(handle.clone(), Arc::clone(&storage_arc));
-            clipboard::spawn_clipboard_monitor(handle.clone(), Arc::clone(&storage_arc));
+            clipboard::spawn_clipboard_monitor(
+                handle.clone(),
+                Arc::clone(&storage_arc),
+                clipboard_cfg_for_monitor,
+            );
 
             // Restore pinned desktop notes on startup
             if let Ok(guard) = storage_arc.lock() {
@@ -259,6 +278,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::close_current_window,
             commands::list_notes,
             commands::get_note,
             commands::create_note,

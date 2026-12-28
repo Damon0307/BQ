@@ -1,10 +1,11 @@
 use crate::capture::PendingCapture;
+use crate::clipboard::ClipboardRuntimeConfig;
 use crate::models::{Note, NoteBounds, NoteUpdatePayload};
 use crate::storage::StorageEngine;
 use crate::win32::{apply_windows_window_polish, set_click_through};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, WebviewUrl,
@@ -28,11 +29,15 @@ pub struct AppState {
     pub boss_active: Arc<Mutex<bool>>,
     pub notes_visible: Arc<Mutex<bool>>,
     pub geom_tx: Sender<GeometryUpdate>,
+    pub clipboard_cfg: Arc<ClipboardRuntimeConfig>,
 }
 
 /// Spawns a lightweight background worker that debounces window move/resize events
 /// so Win32 WndProc NEVER blocks on SQLite or Mutex locks.
-pub fn spawn_geometry_saver(storage: Arc<Mutex<StorageEngine>>) -> Sender<GeometryUpdate> {
+pub fn spawn_geometry_saver(
+    app_handle_slot: Arc<OnceLock<AppHandle>>,
+    storage: Arc<Mutex<StorageEngine>>,
+) -> Sender<GeometryUpdate> {
     let (tx, rx) = mpsc::channel::<GeometryUpdate>();
     std::thread::spawn(move || {
         let mut pending: HashMap<String, (GeometryUpdate, Instant)> = HashMap::new();
@@ -54,25 +59,45 @@ pub fn spawn_geometry_saver(storage: Arc<Mutex<StorageEngine>>) -> Sender<Geomet
             if ready_ids.is_empty() {
                 continue;
             }
+            let mut cleared_edge_notes: Vec<Note> = Vec::new();
             if let Ok(mut guard) = storage.lock() {
                 for id in ready_ids {
                     if let Some((upd, _)) = pending.remove(&id) {
-                        let existing_h = guard
-                            .get_note(&upd.note_id)
-                            .ok()
-                            .flatten()
+                        let existing = guard.get_note(&upd.note_id).ok().flatten();
+                        let existing_h = existing
+                            .as_ref()
                             .map(|n| if n.collapsed { n.bounds.h } else { upd.h })
                             .unwrap_or(upd.h);
+                        let was_docked = existing
+                            .as_ref()
+                            .map(|n| n.edge_dock != "none")
+                            .unwrap_or(false);
+                        let effective_edge = match upd.edge.as_deref() {
+                            Some("none") if was_docked => Some("none"),
+                            _ => None,
+                        };
                         let _ = guard.save_window_geometry_light(
                             &upd.note_id,
                             NoteBounds {
                                 x: upd.x,
                                 y: upd.y,
-                                w: upd.w.max(240.0),
+                                w: upd.w.max(360.0),
                                 h: existing_h.max(200.0),
                             },
-                            upd.edge.as_deref(),
+                            effective_edge,
                         );
+                        if effective_edge == Some("none") {
+                            if let Ok(Some(updated)) = guard.get_note(&upd.note_id) {
+                                cleared_edge_notes.push(updated);
+                            }
+                        }
+                    }
+                }
+            }
+            if !cleared_edge_notes.is_empty() {
+                if let Some(app_handle) = app_handle_slot.get() {
+                    for note in cleared_edge_notes {
+                        let _ = app_handle.emit("bq://note-updated", &note);
                     }
                 }
             }
@@ -89,9 +114,86 @@ pub fn note_window_label(note_id: &str) -> String {
     format!("note-{safe}")
 }
 
+/// Safely closes or hides a window without hitting WebView2 IPC close deadlocks on Windows.
+/// Main/reusable panels are hidden immediately; ephemeral windows hide in <1ms and destroy async.
+pub fn close_window_safe(app: &AppHandle, label: &str) -> Result<(), String> {
+    let Some(win) = app.get_webview_window(label) else {
+        return Ok(());
+    };
+    if matches!(label, "hub" | "quick-capture" | "clipboard-panel") {
+        let _ = win.hide();
+        return Ok(());
+    }
+
+    let _ = set_click_through(&win, false);
+    let _ = win.hide();
+
+    let app_clone = app.clone();
+    let label_owned = label.to_string();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        let app_for_destroy = app_clone.clone();
+        let _ = app_clone.run_on_main_thread(move || {
+            if let Some(w) = app_for_destroy.get_webview_window(&label_owned) {
+                // Guard against destroying a window that the user re-opened within 60ms.
+                if !w.is_visible().unwrap_or(false) {
+                    let _ = w.destroy();
+                }
+            }
+        });
+    });
+
+    Ok(())
+}
+
+/// Ensures a note window opens with at least 80px of its title bar inside an available monitor.
+fn clamp_note_position(app: &AppHandle, x: f64, y: f64, w: f64, h: f64) -> (f64, f64) {
+    if x.is_finite() && y.is_finite() {
+        if let Ok(monitors) = app.available_monitors() {
+            for m in monitors {
+                let s = m.scale_factor();
+                let mx = m.position().x as f64 / s;
+                let my = m.position().y as f64 / s;
+                let mw = m.size().width as f64 / s;
+                let mh = m.size().height as f64 / s;
+                let horiz_visible = x + w > mx + 80.0 && x < mx + mw - 80.0;
+                let top_visible = y >= my - 8.0 && y < my + mh - 48.0;
+                if horiz_visible && top_visible {
+                    return (x, y);
+                }
+            }
+        }
+    }
+
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let s = m.scale_factor();
+        let mx = m.position().x as f64 / s;
+        let my = m.position().y as f64 / s;
+        let mw = m.size().width as f64 / s;
+        let mh = (m.size().height as f64 / s) - 48.0;
+        let max_x = (mx + mw - w).max(mx + 20.0);
+        let max_y = (my + mh - h.min(mh)).max(my + 20.0);
+        let cx = if x.is_finite() {
+            x.clamp(mx + 20.0, max_x)
+        } else {
+            mx + 100.0
+        };
+        let cy = if y.is_finite() {
+            y.clamp(my + 20.0, max_y)
+        } else {
+            my + 80.0
+        };
+        return (cx, cy);
+    }
+
+    (100.0, 80.0)
+}
+
 pub fn open_or_focus_note_window(app: &AppHandle, note: &Note) -> Result<(), String> {
     let label = note_window_label(&note.id);
     if let Some(existing) = app.get_webview_window(&label) {
+        let _ = set_click_through(&existing, note.click_through);
+        let _ = existing.set_always_on_top(note.pinned);
         let _ = existing.show();
         let _ = existing.unminimize();
         let _ = existing.set_focus();
@@ -100,13 +202,14 @@ pub fn open_or_focus_note_window(app: &AppHandle, note: &Note) -> Result<(), Str
 
     let url = WebviewUrl::App(format!("index.html#note/{}", note.id).into());
     let height = if note.collapsed { 44.0 } else { note.bounds.h.max(200.0) };
-    let width = note.bounds.w.max(240.0);
+    let width = note.bounds.w.max(360.0);
+    let (safe_x, safe_y) = clamp_note_position(app, note.bounds.x, note.bounds.y, width, height);
 
     let win = WebviewWindowBuilder::new(app, &label, url)
         .title(&note.title)
         .inner_size(width, height)
-        .min_inner_size(240.0, 44.0)
-        .position(note.bounds.x, note.bounds.y)
+        .min_inner_size(360.0, 44.0)
+        .position(safe_x, safe_y)
         .decorations(false)
         .transparent(true)
         .resizable(true)
@@ -121,7 +224,8 @@ pub fn open_or_focus_note_window(app: &AppHandle, note: &Note) -> Result<(), Str
         let _ = set_click_through(&win, true);
     }
 
-    // Non-blocking geometry & edge-snap dispatch (zero Mutex locks on Win32 WndProc thread!)
+    // Non-blocking geometry dispatch (zero Mutex locks on Win32 WndProc thread!).
+    // Edge-docking is only activated explicitly by the user; dragging away resets it cleanly.
     let app_clone = app.clone();
     let note_id = note.id.clone();
     let label_clone = label.clone();
@@ -145,23 +249,13 @@ pub fn open_or_focus_note_window(app: &AppHandle, note: &Note) -> Result<(), Str
                 let mx = mon.position().x as f64 / mscale;
                 let my = mon.position().y as f64 / mscale;
                 let mw = mon.size().width as f64 / mscale;
-                let near_top = (ly - my).abs() <= 14.0;
-                let near_left = (lx - mx).abs() <= 14.0;
-                let near_right = ((mx + mw) - (lx + lw)).abs() <= 14.0;
                 let is_peeking = ly < my - 20.0 || lx < mx - 20.0 || lx > mx + mw - 40.0;
-                if !is_peeking {
-                    if near_top {
-                        detected_edge = Some("top".into());
-                    } else if near_left {
-                        detected_edge = Some("left".into());
-                    } else if near_right {
-                        detected_edge = Some("right".into());
-                    } else if (ly - my) > 48.0
-                        && (lx - mx) > 48.0
-                        && ((mx + mw) - (lx + lw)) > 48.0
-                    {
-                        detected_edge = Some("none".into());
-                    }
+                if is_peeking {
+                    // Never persist peeked off-screen coordinates as the window's resting position.
+                    return;
+                }
+                if (ly - my) > 48.0 && (lx - mx) > 48.0 && ((mx + mw) - (lx + lw)) > 48.0 {
+                    detected_edge = Some("none".into());
                 }
             }
 
@@ -180,6 +274,16 @@ pub fn open_or_focus_note_window(app: &AppHandle, note: &Note) -> Result<(), Str
     Ok(())
 }
 
+pub fn attach_hub_close_handler(win: &tauri::WebviewWindow) {
+    let win_clone = win.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = win_clone.hide();
+        }
+    });
+}
+
 pub fn open_or_focus_hub(app: &AppHandle) -> Result<(), String> {
     if let Some(hub) = app.get_webview_window("hub") {
         let _ = hub.show();
@@ -189,14 +293,15 @@ pub fn open_or_focus_hub(app: &AppHandle) -> Result<(), String> {
     }
     let win = WebviewWindowBuilder::new(app, "hub", WebviewUrl::App("index.html#hub".into()))
         .title("BQ 便携便签")
-        .inner_size(980.0, 680.0)
-        .min_inner_size(720.0, 500.0)
+        .inner_size(1080.0, 740.0)
+        .min_inner_size(760.0, 540.0)
         .decorations(false)
         .transparent(true)
         .center()
         .build()
         .map_err(|e| format!("Failed to open hub window: {e}"))?;
     apply_windows_window_polish(&win);
+    attach_hub_close_handler(&win);
     Ok(())
 }
 
@@ -287,7 +392,8 @@ pub fn open_pin_image_window(
 
 pub fn start_screen_capture(app: &AppHandle, state: &AppState) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("capture-overlay") {
-        let _ = existing.close();
+        let _ = existing.hide();
+        let _ = existing.destroy();
     }
 
     let meta = {
@@ -416,9 +522,6 @@ pub fn switch_desktop_workspace(
         if matches {
             if let Some(win) = app.get_webview_window(&label) {
                 let _ = win.show();
-                shown += 1;
-            } else if workspace != "全部" {
-                let _ = open_or_focus_note_window(app, &note);
                 shown += 1;
             }
         } else if let Some(win) = app.get_webview_window(&label) {

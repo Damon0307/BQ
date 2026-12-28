@@ -33,6 +33,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "../lib/api";
 import { getLunarInfo } from "../lib/lunar";
 import { getBuiltInTemplates, NoteTemplate } from "../lib/templates";
+import { startWindowDragSafely } from "../lib/window";
 import {
   AppConfig,
   BackupInfo,
@@ -137,31 +138,71 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const [toast, setToast] = useState<string>("");
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const refreshTimerRef = useRef<number | null>(null);
+  const templatesMenuRef = useRef<HTMLDivElement | null>(null);
   const templates = useMemo(() => getBuiltInTemplates(), []);
   const lunar = useMemo(() => getLunarInfo(), []);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(""), 2400);
-  };
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast("");
+    }, 2400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (refreshTimerRef.current) window.clearTimeout(refreshTimerRef.current);
+    };
+  }, []);
+
+  // Close template dropdown when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!showTemplates) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        templatesMenuRef.current &&
+        !templatesMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowTemplates(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowTemplates(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [showTemplates]);
 
   const refreshAll = useCallback(async () => {
-    const [allWithDeleted, todoList, clipList, remList, backupList, cfg] =
-      await Promise.all([
-        api.listNotes(true),
-        api.listTodos(),
-        api.listClipboard(),
-        api.listReminders(),
-        api.listBackups(),
-        api.getConfig(),
-      ]);
-    setNotes(allWithDeleted.filter((n) => !n.deleted));
-    setTrashNotes(allWithDeleted.filter((n) => n.deleted));
-    setTodos(todoList);
-    setClipboard(clipList);
-    setReminders(remList);
-    setBackups(backupList);
-    setConfig(cfg);
+    try {
+      const [allWithDeleted, todoList, clipList, remList, backupList, cfg] =
+        await Promise.all([
+          api.listNotes(true),
+          api.listTodos(),
+          api.listClipboard(),
+          api.listReminders(),
+          api.listBackups(),
+          api.getConfig(),
+        ]);
+      setNotes(allWithDeleted.filter((n) => !n.deleted));
+      setTrashNotes(allWithDeleted.filter((n) => n.deleted));
+      setTodos(todoList);
+      setClipboard(clipList);
+      setReminders(remList);
+      setBackups(backupList);
+      setConfig(cfg);
+    } catch (err) {
+      console.error("Failed to refresh hub data:", err);
+    }
   }, []);
 
   useEffect(() => {
@@ -170,19 +211,50 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let cancelled = false;
     let unsubs: (() => void)[] = [];
+    const scheduleRefresh = () => {
+      if (refreshTimerRef.current) window.clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = window.setTimeout(() => {
+        refreshTimerRef.current = null;
+        if (!cancelled) void refreshAll();
+      }, 150);
+    };
     void Promise.all([
-      listen("bq://notes-changed", () => void refreshAll()),
-      listen("bq://clipboard-updated", () => void refreshAll()),
-      listen("bq://reminders-changed", () => void refreshAll()),
+      listen("bq://notes-changed", scheduleRefresh),
+      listen("bq://clipboard-updated", () => {
+        void api
+          .listClipboard()
+          .then((list) => {
+            if (!cancelled) setClipboard(list);
+          })
+          .catch(() => {});
+      }),
+      listen("bq://reminders-changed", () => {
+        void api
+          .listReminders()
+          .then((list) => {
+            if (!cancelled) setReminders(list);
+          })
+          .catch(() => {});
+      }),
       listen("bq://focus-search", () => {
         setTab("notes");
         requestAnimationFrame(() => searchInputRef.current?.focus());
       }),
     ]).then((list) => {
-      unsubs = list;
+      if (cancelled) {
+        list.forEach((u) => u());
+      } else {
+        unsubs = list;
+      }
     });
     return () => {
+      cancelled = true;
+      if (refreshTimerRef.current) {
+        window.clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
       unsubs.forEach((u) => u());
     };
   }, [refreshAll]);
@@ -194,7 +266,10 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       return;
     }
     const timer = window.setTimeout(() => {
-      void api.searchNotes(query).then(setSearchResults);
+      void api
+        .searchNotes(query)
+        .then(setSearchResults)
+        .catch(() => {});
     }, 120);
     return () => window.clearTimeout(timer);
   }, [query]);
@@ -229,50 +304,70 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const sealChar = (config?.seal_char || "钉").trim().slice(0, 1) || "钉";
 
   const handleCreateNote = async (skin?: SkinId) => {
-    const created = await api.createNote({ skin, openWindow: true });
-    await refreshAll();
-    onOpenNoteInPreview?.(created);
-    showToast("已新建便签并打开桌面窗口");
+    try {
+      const created = await api.createNote({ skin, openWindow: true });
+      await refreshAll();
+      onOpenNoteInPreview?.(created);
+      showToast("已新建便签并打开桌面窗口");
+    } catch {
+      showToast("新建便签失败，请稍后重试");
+    }
   };
 
   const handleCreateFromTemplate = async (tpl: NoteTemplate) => {
     setShowTemplates(false);
-    const created = await api.createNote({
-      skin: tpl.skin,
-      title: tpl.title,
-      content: tpl.content,
-      openWindow: true,
-    });
-    const withTags = await api.updateNote({ id: created.id, tags: tpl.tags });
-    await refreshAll();
-    onOpenNoteInPreview?.(withTags);
-    showToast(`已按「${tpl.name}」模板创建便签`);
+    try {
+      const created = await api.createNote({
+        skin: tpl.skin,
+        title: tpl.title,
+        content: tpl.content,
+        openWindow: true,
+      });
+      const withTags = await api.updateNote({ id: created.id, tags: tpl.tags });
+      await refreshAll();
+      onOpenNoteInPreview?.(withTags);
+      showToast(`已按「${tpl.name}」模板创建便签`);
+    } catch {
+      showToast("模板创建失败，请稍后重试");
+    }
   };
 
   const handleCreateNoteForDate = async (dateKey: string) => {
-    const created = await api.createNote({
-      title: `每日记录 · ${dateKey}`,
-      content: `> ${dateKey} 随手记\n\n- [ ] `,
-      openWindow: true,
-    });
-    const withTags = await api.updateNote({ id: created.id, tags: ["日志"] });
-    await refreshAll();
-    onOpenNoteInPreview?.(withTags);
-    showToast(`已新建 ${dateKey} 记录并打开便签窗口`);
+    try {
+      const created = await api.createNote({
+        title: `每日记录 · ${dateKey}`,
+        content: `> ${dateKey} 随手记\n\n- [ ] `,
+        openWindow: true,
+      });
+      const withTags = await api.updateNote({ id: created.id, tags: ["日志"] });
+      await refreshAll();
+      onOpenNoteInPreview?.(withTags);
+      showToast(`已新建 ${dateKey} 记录并打开便签窗口`);
+    } catch {
+      showToast("创建记录失败，请稍后重试");
+    }
   };
 
   const handleOpenNote = async (note: Note) => {
-    if (isTauriRuntime()) {
-      await api.openNoteWindow(note.id);
-    } else {
-      onOpenNoteInPreview?.(note);
+    try {
+      if (isTauriRuntime()) {
+        await api.openNoteWindow(note.id);
+      } else {
+        onOpenNoteInPreview?.(note);
+      }
+    } catch {
+      showToast("打开便签窗口失败");
     }
   };
 
   const handleSwitchWorkspace = async (ws: string) => {
-    await api.switchWorkspace(ws);
-    await refreshAll();
-    showToast(ws === "全部" ? "已切换至全部工作区" : `已切换桌面分组：${ws}`);
+    try {
+      await api.switchWorkspace(ws);
+      await refreshAll();
+      showToast(ws === "全部" ? "已切换至全部工作区" : `已筛选分组：${ws}`);
+    } catch {
+      showToast("切换分组失败");
+    }
   };
 
   const handleAddWorkspace = async () => {
@@ -289,64 +384,81 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   };
 
   const handleArrange = async (layout: "right" | "grid") => {
-    const count = await api.arrangeNotes(layout);
-    showToast(
-      count > 0
-        ? `已将 ${count} 张桌面便签${layout === "right" ? "靠右整齐平铺" : "网格平铺"}`
-        : "已执行桌面平铺（请先打开桌面便签窗口）"
-    );
+    try {
+      const count = await api.arrangeNotes(layout);
+      showToast(
+        count > 0
+          ? `已将 ${count} 张桌面便签${layout === "right" ? "靠右整齐平铺" : "网格平铺"}`
+          : "当前没有已打开的桌面便签窗口"
+      );
+    } catch {
+      showToast("整理平铺失败");
+    }
   };
 
   const handleToggleTodo = async (todo: TodoItem) => {
-    await api.toggleTodo(todo.note_id, todo.line_number, !todo.checked);
-    await refreshAll();
+    try {
+      await api.toggleTodo(todo.note_id, todo.line_number, !todo.checked);
+      await refreshAll();
+    } catch {
+      showToast("更新待办状态失败");
+    }
   };
 
   const handleCreateBackup = async () => {
-    const info = await api.createBackup();
-    await refreshAll();
-    showToast(`备份完成：${info.filename}`);
+    try {
+      const info = await api.createBackup();
+      await refreshAll();
+      showToast(`备份完成：${info.filename}`);
+    } catch {
+      showToast("创建备份失败");
+    }
   };
 
   const handleOpenPortableDir = async () => {
-    const path = await api.openPortableDir();
-    showToast(`便携数据目录：${path}`);
+    try {
+      const path = await api.openPortableDir();
+      showToast(`便携数据目录：${path}`);
+    } catch {
+      showToast("无法打开便携数据目录");
+    }
   };
 
   const handleUnlockAllClickThrough = async () => {
-    await api.unlockClickThroughAll();
-    await refreshAll();
-    showToast("已解除所有便签的鼠标穿透状态");
+    try {
+      await api.unlockClickThroughAll();
+      await refreshAll();
+      showToast("已解除所有便签的鼠标穿透状态");
+    } catch {
+      showToast("解除穿透失败");
+    }
   };
 
   const handleUpdateConfig = async (patch: Partial<AppConfig>) => {
     if (!config) return;
-    const saved = await api.saveConfig({ ...config, ...patch });
-    setConfig(saved);
-    if (saved.ui_scale) {
-      document.documentElement.dataset.uiScale = saved.ui_scale;
+    try {
+      const saved = await api.saveConfig({ ...config, ...patch });
+      setConfig(saved);
+      if (saved.ui_scale) {
+        document.documentElement.dataset.uiScale = saved.ui_scale;
+      }
+      showToast("设置已保存并立即生效");
+    } catch {
+      showToast("保存设置失败");
     }
-    showToast("设置已保存并立即生效");
   };
 
   const handleApplyFontSizeToAll = async (size: number) => {
-    const count = await api.applyFontSizeToAllNotes(size);
-    await refreshAll();
-    showToast(
-      count > 0
-        ? `已将 ${count} 条便签的正文字号统一调整为 ${size}px`
-        : `全部便签均已为 ${size}px`
-    );
-  };
-
-  const handleHeaderDrag = async (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest(".bq-no-drag")) return;
-    if (isTauriRuntime()) {
-      try {
-        await getCurrentWindow().startDragging();
-      } catch {
-        // ignore
-      }
+    try {
+      const count = await api.applyFontSizeToAllNotes(size);
+      await refreshAll();
+      showToast(
+        count > 0
+          ? `已将 ${count} 条便签的正文字号统一调整为 ${size}px`
+          : `全部便签均已为 ${size}px`
+      );
+    } catch {
+      showToast("批量调整字号失败");
     }
   };
 
@@ -380,10 +492,10 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           background: "var(--bq-bg-header)",
           borderBottom: "1px solid var(--bq-border)",
         }}
-        onMouseDown={handleHeaderDrag}
+        onMouseDown={(e) => void startWindowDragSafely(e)}
       >
         <div className="flex items-center gap-3">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.4" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.5" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -409,13 +521,16 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.4 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.5 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
 
         {/* Quick Global Actions */}
-        <div className="bq-no-drag relative flex items-center gap-2">
+        <div
+          className="bq-no-drag relative flex items-center gap-2"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
           {!isTauriRuntime() && onSwitchToDesktopStage && (
             <button
               type="button"
@@ -433,7 +548,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           <button
             type="button"
             onClick={() => {
-              if (isTauriRuntime()) void api.openQuickCapture();
+              if (isTauriRuntime()) void api.openQuickCapture().catch(() => {});
               else onOpenQuickCapturePreview?.();
             }}
             title="全局快速捕获条（一行速记）"
@@ -464,32 +579,33 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             雪山
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowTemplates((v) => !v)}
-            className="flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[13px] transition hover:bg-black/10 cursor-pointer"
-            style={{
-              borderColor: showTemplates ? "var(--bq-accent)" : "var(--bq-border)",
-              background: showTemplates ? "var(--bq-accent-soft)" : "var(--bq-surface)",
-              color: showTemplates ? "var(--bq-accent)" : "var(--bq-text)",
-            }}
-            title="从精选模板快速新建便签"
-          >
-            <Sparkles size={14} />
-            模板
-          </button>
-
-          {showTemplates && (
-            <div
-              className="absolute top-11 right-28 z-50 w-72 rounded-xl border p-2.5 text-sm shadow-2xl"
+          <div ref={templatesMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setShowTemplates((v) => !v)}
+              className="flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[13px] transition hover:bg-black/10 cursor-pointer"
               style={{
-                background: "var(--bq-bg)",
-                borderColor: "var(--bq-border)",
+                borderColor: showTemplates ? "var(--bq-accent)" : "var(--bq-border)",
+                background: showTemplates ? "var(--bq-accent-soft)" : "var(--bq-surface)",
+                color: showTemplates ? "var(--bq-accent)" : "var(--bq-text)",
               }}
+              title="从精选模板快速新建便签"
             >
-              <div className="mb-1.5 px-2 text-xs font-semibold opacity-70">
-                一键模板新建
-              </div>
+              <Sparkles size={14} />
+              模板
+            </button>
+
+            {showTemplates && (
+              <div
+                className="absolute top-11 right-0 z-50 w-72 rounded-xl border p-2.5 text-sm shadow-2xl"
+                style={{
+                  background: "var(--bq-bg)",
+                  borderColor: "var(--bq-border)",
+                }}
+              >
+                <div className="mb-1.5 px-2 text-xs font-semibold opacity-70">
+                  一键模板新建
+                </div>
               <div className="space-y-1">
                 {templates.map((tpl) => (
                   <button
@@ -509,8 +625,9 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   </button>
                 ))}
               </div>
-            </div>
-          )}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -534,7 +651,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
           <button
             type="button"
-            onClick={() => void api.startCapturePin()}
+            onClick={() => void api.startCapturePin().catch(() => showToast("截图贴图启动失败"))}
             title="轻量截图贴图"
             className="rounded-lg border p-2 transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)" }}
@@ -554,7 +671,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
           <button
             type="button"
-            onClick={() => void api.triggerBossKey()}
+            onClick={() => void api.triggerBossKey().catch(() => showToast("老板键执行失败"))}
             title="老板键：一键隐藏/恢复全部窗口"
             className="rounded-lg border p-2 transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)" }}
@@ -566,7 +683,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <>
               <button
                 type="button"
-                onClick={() => void getCurrentWindow().minimize()}
+                onClick={() => void getCurrentWindow().minimize().catch(() => {})}
                 className="ml-1 rounded p-2 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer"
                 title="最小化"
               >
@@ -574,7 +691,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => void getCurrentWindow().hide()}
+                onClick={() => void api.closeCurrentWindow()}
                 className="rounded p-2 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer"
                 title="隐藏到系统托盘"
               >

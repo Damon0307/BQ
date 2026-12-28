@@ -4,6 +4,22 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
+fn is_relevant_event(event: &notify::Event) -> bool {
+    if !matches!(
+        event.kind,
+        EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)
+    ) {
+        return false;
+    }
+    if event.paths.is_empty() {
+        return true;
+    }
+    event
+        .paths
+        .iter()
+        .any(|p| p.extension().and_then(|e| e.to_str()) != Some("tmp"))
+}
+
 /// Watches `./data/notes/` for external edits (e.g. from Obsidian, VS Code, or OneDrive sync)
 /// and syncs changes cleanly into SQLite and open frontend windows.
 pub fn spawn_notes_watcher(
@@ -25,14 +41,12 @@ pub fn spawn_notes_watcher(
 
         while let Ok(res) = rx.recv() {
             let Ok(event) = res else { continue };
-            if !matches!(
-                event.kind,
-                EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)
-            ) {
+            if !is_relevant_event(&event) {
                 continue;
             }
-            // Small debounce for editors writing via temp-and-rename
-            std::thread::sleep(std::time::Duration::from_millis(180));
+            // Debounce and drain burst events from atomic temp-and-rename saves.
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            while rx.try_recv().is_ok() {}
             let changed = if let Ok(mut guard) = storage.lock() {
                 guard.sync_from_disk().unwrap_or(0)
             } else {

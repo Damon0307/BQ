@@ -146,6 +146,7 @@ impl StorageEngine {
         engine.sync_from_disk()?;
         engine.seed_welcome_notes_if_empty()?;
         engine.migrate_legacy_small_font_once();
+        engine.migrate_unpin_starter_welcome_once();
         Ok(engine)
     }
 
@@ -181,6 +182,34 @@ impl StorageEngine {
         }
         // Persist config so this migration runs strictly once
         let cfg = self.load_config();
+        let _ = self.save_config(&cfg);
+    }
+
+    /// One-time upgrade for v0.3.5: unpins legacy starter welcome notes so they stop auto-popping
+    /// as standalone windows on startup, while respecting any subsequent manual re-pin by the user.
+    fn migrate_unpin_starter_welcome_once(&mut self) {
+        let mut cfg = self.load_config();
+        if cfg.welcome_unpinned_v1 {
+            return;
+        }
+        let ids: Vec<String> = {
+            let Ok(mut stmt) = self.conn.prepare(
+                "SELECT id FROM notes_meta WHERE deleted = 0 AND pinned = 1 AND title IN ('青瓦炊烟 · 欢迎使用 BQ', '水墨清笺 · 欢迎使用 BQ')",
+            ) else {
+                return;
+            };
+            let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
+                return;
+            };
+            rows.flatten().collect()
+        };
+        for id in ids {
+            if let Ok(Some(mut note)) = self.get_raw_note(&id) {
+                note.pinned = false;
+                let _ = self.write_and_index_note(note, false);
+            }
+        }
+        cfg.welcome_unpinned_v1 = true;
         let _ = self.save_config(&cfg);
     }
 
@@ -286,7 +315,7 @@ impl StorageEngine {
                 ink_watermark: "peaks".into(),
                 workspace: "默认".into(),
                 tags: vec!["欢迎".into(), "青瓦".into()],
-                pinned: true,
+                pinned: false,
                 locked: false,
                 is_unlocked: true,
                 collapsed: false,
@@ -297,7 +326,7 @@ impl StorageEngine {
                 bounds: NoteBounds {
                     x: 120.0,
                     y: 90.0,
-                    w: 390.0,
+                    w: 400.0,
                     h: 440.0,
                 },
                 archived: false,
@@ -328,7 +357,7 @@ impl StorageEngine {
                 bounds: NoteBounds {
                     x: 530.0,
                     y: 110.0,
-                    w: 375.0,
+                    w: 400.0,
                     h: 410.0,
                 },
                 archived: false,
@@ -359,7 +388,7 @@ impl StorageEngine {
                 bounds: NoteBounds {
                     x: 925.0,
                     y: 130.0,
-                    w: 385.0,
+                    w: 400.0,
                     h: 390.0,
                 },
                 archived: false,
@@ -408,7 +437,7 @@ impl StorageEngine {
             bounds: NoteBounds {
                 x: 160.0 + offset,
                 y: 110.0 + offset,
-                w: 380.0,
+                w: 400.0,
                 h: 440.0,
             },
             archived: false,
@@ -854,8 +883,11 @@ impl StorageEngine {
 
     /// Auto-relocks any encrypted note unlocked longer than `config.auto_lock_minutes`.
     pub fn relock_expired_notes(&mut self) -> Vec<Note> {
+        if self.unlocked_at.is_empty() {
+            return Vec::new();
+        }
         let minutes = self.load_config().auto_lock_minutes;
-        if minutes == 0 || self.unlocked_at.is_empty() {
+        if minutes == 0 {
             return Vec::new();
         }
         let limit = std::time::Duration::from_secs(u64::from(minutes) * 60);
@@ -1648,9 +1680,11 @@ mod tests {
         let tmp = tempdir().unwrap();
         let mut engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
 
-        // Starter notes seeded
+        // Starter notes seeded (never auto-pinned to cover Hub on first launch)
         let notes = engine.list_notes(false).unwrap();
         assert_eq!(notes.len(), 3);
+        assert!(notes.iter().all(|n| !n.pinned));
+        assert!(engine.load_config().welcome_unpinned_v1);
 
         // Create a Chinese Ink Wash note with todos
         let created = engine
@@ -1708,5 +1742,86 @@ mod tests {
         assert!(engine.list_notes(false).unwrap().iter().all(|n| n.id != created.id));
         engine.restore_note(&created.id).unwrap();
         assert!(engine.list_notes(false).unwrap().iter().any(|n| n.id == created.id));
+    }
+
+    #[test]
+    fn legacy_pinned_welcome_migrates_once_and_respects_manual_repin() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+
+        // Simulate legacy v0.3.4 state: welcome note pinned and migration flag false.
+        let welcome_id = {
+            let mut engine = StorageEngine::open(Some(root.clone())).unwrap();
+            let welcome = engine
+                .list_notes(false)
+                .unwrap()
+                .into_iter()
+                .find(|n| n.title == "青瓦炊烟 · 欢迎使用 BQ")
+                .unwrap();
+            engine
+                .update_note(NoteUpdatePayload {
+                    id: welcome.id.clone(),
+                    title: None,
+                    content: None,
+                    skin: None,
+                    paper_color: None,
+                    celadon_watermark: None,
+                    ink_variant: None,
+                    ink_watermark: None,
+                    workspace: None,
+                    tags: None,
+                    pinned: Some(true),
+                    collapsed: None,
+                    click_through: None,
+                    edge_dock: None,
+                    opacity: None,
+                    font_size: None,
+                    bounds: None,
+                    archived: None,
+                })
+                .unwrap();
+            let mut cfg = engine.load_config();
+            cfg.welcome_unpinned_v1 = false;
+            engine.save_config(&cfg).unwrap();
+            welcome.id
+        };
+
+        // Reopen: migration unpins welcome note and marks flag true.
+        {
+            let mut engine = StorageEngine::open(Some(root.clone())).unwrap();
+            let welcome = engine.get_note(&welcome_id).unwrap().unwrap();
+            assert!(!welcome.pinned);
+            assert!(engine.load_config().welcome_unpinned_v1);
+
+            // User manually re-pins the welcome note afterwards.
+            engine
+                .update_note(NoteUpdatePayload {
+                    id: welcome_id.clone(),
+                    title: None,
+                    content: None,
+                    skin: None,
+                    paper_color: None,
+                    celadon_watermark: None,
+                    ink_variant: None,
+                    ink_watermark: None,
+                    workspace: None,
+                    tags: None,
+                    pinned: Some(true),
+                    collapsed: None,
+                    click_through: None,
+                    edge_dock: None,
+                    opacity: None,
+                    font_size: None,
+                    bounds: None,
+                    archived: None,
+                })
+                .unwrap();
+        }
+
+        // Reopen again: manual re-pin is preserved because migration ran only once.
+        let engine = StorageEngine::open(Some(root)).unwrap();
+        let welcome = engine.get_note(&welcome_id).unwrap().unwrap();
+        assert!(welcome.pinned);
+        assert!(engine.load_config().welcome_unpinned_v1);
     }
 }

@@ -643,7 +643,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
   return (
     <div
-      className="bq-markdown h-full w-full overflow-y-auto px-4 py-3.5"
+      className="bq-markdown bq-selectable h-full w-full overflow-y-auto px-4 py-3.5"
       style={{ fontSize: `${clampedSize}px` }}
       onDoubleClick={onToggleMode}
       title="双击切回编辑模式"

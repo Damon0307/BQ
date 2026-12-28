@@ -2,28 +2,72 @@ use crate::markdown::content_hash;
 use crate::storage::StorageEngine;
 use image::{ImageBuffer, Rgba};
 use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
+/// Lock-free runtime settings shared between `save_config` and the clipboard monitor thread.
+pub struct ClipboardRuntimeConfig {
+    pub enabled: AtomicBool,
+    pub max_items: AtomicUsize,
+}
+
+impl ClipboardRuntimeConfig {
+    pub fn new(enabled: bool, max_items: usize) -> Self {
+        Self {
+            enabled: AtomicBool::new(enabled),
+            max_items: AtomicUsize::new(max_items.max(20)),
+        }
+    }
+
+    pub fn update(&self, enabled: bool, max_items: usize) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+        self.max_items.store(max_items.max(20), Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn clipboard_sequence_number() -> Option<u32> {
+    let seq = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+    if seq == 0 {
+        None
+    } else {
+        Some(seq)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn clipboard_sequence_number() -> Option<u32> {
+    None
+}
+
 /// Polls system clipboard changes (text and images) in a low-overhead background thread
 /// and stores deduplicated history in portable SQLite so items can be pinned to the desktop in one click.
-pub fn spawn_clipboard_monitor(app: AppHandle, storage: Arc<Mutex<StorageEngine>>) {
+pub fn spawn_clipboard_monitor(
+    app: AppHandle,
+    storage: Arc<Mutex<StorageEngine>>,
+    cfg: Arc<ClipboardRuntimeConfig>,
+) {
     std::thread::spawn(move || {
         let mut last_sig = String::new();
+        // Record initial sequence number so we don't ingest stale clipboard data on startup.
+        let mut last_seq = clipboard_sequence_number();
 
         loop {
             std::thread::sleep(std::time::Duration::from_millis(900));
 
-            let (enabled, max_items) = if let Ok(guard) = storage.lock() {
-                let cfg = guard.load_config();
-                (cfg.clipboard_monitor_enabled, cfg.clipboard_max_items)
-            } else {
-                (false, 100)
-            };
-
-            if !enabled {
+            if !cfg.enabled.load(Ordering::Relaxed) {
                 continue;
             }
+
+            if let Some(seq) = clipboard_sequence_number() {
+                if Some(seq) == last_seq {
+                    continue;
+                }
+                last_seq = Some(seq);
+            }
+
+            let max_items = cfg.max_items.load(Ordering::Relaxed);
 
             let Ok(mut clipboard) = arboard::Clipboard::new() else {
                 // Headless or display-less environment: back off gently.

@@ -30,9 +30,37 @@ body,
   padding: 0;
   background: transparent;
   overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
   font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+img,
+a,
+button {
+  -webkit-user-drag: none;
+}
+
+button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* 仅允许输入控件和显式标记的正文阅读区选中复制 */
+input,
+textarea,
+[contenteditable="true"],
+.bq-selectable,
+.bq-selectable * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.bq-selectable button,
+.bq-selectable button * {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* Subtle custom scrollbars matching active theme */
@@ -55,10 +83,11 @@ body,
 }
 
 .bq-drag-region {
-  -webkit-app-region: drag;
   user-select: none;
+  -webkit-user-select: none;
 }
 
 .bq-no-drag {
-  -webkit-app-region: no-drag;
+  user-select: none;
+  -webkit-user-select: none;
 }

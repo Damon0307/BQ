@@ -144,6 +144,7 @@ export interface AppConfig {
   shortcuts: ShortcutConfig;
   portable_dir: string;
   custom_fonts: CustomFontInfo[];
+  welcome_unpinned_v1?: boolean;
 }
 
 export interface BackupInfo {
