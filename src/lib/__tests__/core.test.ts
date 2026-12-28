@@ -84,11 +84,102 @@ describe("inline math calculator", () => {
   });
 });
 
+import {
+  buildDayActivityMap,
+  buildMonthGrid,
+  getMonthActivityStats,
+} from "../calendar";
+import { Note } from "../../types";
+
 describe("offline lunar calendar", () => {
   it("returns lunar date and solar term for a given date", () => {
     const info = getLunarInfo(new Date("2026-12-22T12:00:00Z"));
     expect(info.lunarDate.length).toBeGreaterThan(0);
     expect(info.solarTerm).toBe("冬至");
     expect(info.poeticHint).toContain("一阳复始");
+  });
+});
+
+describe("calendar timeline helpers", () => {
+  const sampleNotes: Note[] = [
+    {
+      id: "n-1",
+      title: "周报整理",
+      content: "- [x] 完成接口联调\n- [ ] 发送周报邮件",
+      skin: "classic-paper",
+      paper_color: "celadon",
+      celadon_watermark: "smoke",
+      ink_variant: "glacier",
+      ink_watermark: "peaks",
+      workspace: "工作",
+      tags: ["工作"],
+      pinned: false,
+      locked: false,
+      is_unlocked: true,
+      collapsed: false,
+      click_through: false,
+      edge_dock: "none",
+      opacity: 0.98,
+      font_size: 16,
+      bounds: { x: 0, y: 0, w: 380, h: 440 },
+      archived: false,
+      deleted: false,
+      file_path: "n-1.md",
+      created_at: new Date(2026, 11, 20, 9, 30).toISOString(),
+      updated_at: new Date(2026, 11, 28, 14, 15).toISOString(),
+    },
+    {
+      id: "n-2",
+      title: "加密私密",
+      content: "- [x] 不应泄露",
+      skin: "tibet-snow",
+      paper_color: "celadon",
+      celadon_watermark: "smoke",
+      ink_variant: "glacier",
+      ink_watermark: "peaks",
+      workspace: "默认",
+      tags: [],
+      pinned: false,
+      locked: true,
+      is_unlocked: false,
+      collapsed: false,
+      click_through: false,
+      edge_dock: "none",
+      opacity: 0.98,
+      font_size: 16,
+      bounds: { x: 0, y: 0, w: 380, h: 440 },
+      archived: false,
+      deleted: false,
+      file_path: "n-2.md",
+      created_at: new Date(2026, 11, 28, 10, 0).toISOString(),
+      updated_at: new Date(2026, 11, 28, 16, 0).toISOString(),
+    },
+  ];
+
+  it("groups notes and completed todos by created_at vs updated_at while respecting locks", () => {
+    const byUpdated = buildDayActivityMap(sampleNotes, "updated_at");
+    const dec28 = byUpdated.get("2026-12-28");
+    expect(dec28?.notes.map((n) => n.id)).toEqual(["n-2", "n-1"]);
+    expect(dec28?.doneTodos.map((t) => t.text)).toEqual(["完成接口联调"]);
+    expect(dec28?.pendingTodos.map((t) => t.text)).toEqual(["发送周报邮件"]);
+
+    const byCreated = buildDayActivityMap(sampleNotes, "created_at");
+    expect(byCreated.get("2026-12-20")?.notes.length).toBe(1);
+    expect(byCreated.get("2026-12-28")?.notes.length).toBe(1);
+
+    const stats = getMonthActivityStats(byCreated, 2026, 11);
+    expect(stats).toEqual({
+      activeDays: 2,
+      noteCount: 2,
+      doneTodoCount: 1,
+      pendingTodoCount: 1,
+    });
+  });
+
+  it("builds a Monday-first month grid with today highlighted", () => {
+    const cells = buildMonthGrid(2026, 11, new Date(2026, 11, 28, 12, 0));
+    expect(cells.length % 7).toBe(0);
+    expect(cells.find((c) => c.dateKey === "2026-12-28")?.isToday).toBe(true);
+    expect(cells.filter((c) => c.inCurrentMonth).length).toBe(31);
   });
 });

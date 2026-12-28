@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArchiveRestore,
   Bell,
+  CalendarDays,
   Camera,
   CheckSquare,
   Clipboard,
@@ -42,6 +43,7 @@ import {
   SkinId,
   TodoItem,
 } from "../types";
+import { CalendarTimelineView } from "./CalendarTimelineView";
 import { ClipboardPanel } from "./ClipboardPanel";
 import {
   CeladonSmokeDecorations,
@@ -51,7 +53,14 @@ import {
 import { SkinPicker } from "./SkinPicker";
 import { TodoAggregateView } from "./TodoAggregateView";
 
-type HubTab = "notes" | "todos" | "clipboard" | "reminders" | "trash" | "settings";
+type HubTab =
+  | "notes"
+  | "calendar"
+  | "todos"
+  | "clipboard"
+  | "reminders"
+  | "trash"
+  | "settings";
 
 interface HubWindowProps {
   onOpenNoteInPreview?: (note: Note) => void;
@@ -240,6 +249,18 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     showToast(`已按「${tpl.name}」模板创建便签`);
   };
 
+  const handleCreateNoteForDate = async (dateKey: string) => {
+    const created = await api.createNote({
+      title: `每日记录 · ${dateKey}`,
+      content: `> ${dateKey} 随手记\n\n- [ ] `,
+      openWindow: true,
+    });
+    const withTags = await api.updateNote({ id: created.id, tags: ["日志"] });
+    await refreshAll();
+    onOpenNoteInPreview?.(withTags);
+    showToast(`已新建 ${dateKey} 记录并打开便签窗口`);
+  };
+
   const handleOpenNote = async (note: Note) => {
     if (isTauriRuntime()) {
       await api.openNoteWindow(note.id);
@@ -362,7 +383,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         onMouseDown={handleHeaderDrag}
       >
         <div className="flex items-center gap-3">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.3" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.4" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -388,7 +409,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.3 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.4 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -577,6 +598,12 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           <nav className="space-y-1.5 text-sm">
             {[
               { id: "notes" as HubTab, label: "全部便签", icon: StickyNote, badge: notes.length },
+              {
+                id: "calendar" as HubTab,
+                label: "日历时间轴",
+                icon: CalendarDays,
+                badge: 0,
+              },
               {
                 id: "todos" as HubTab,
                 label: "待办汇总",
@@ -927,6 +954,17 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {tab === "calendar" && (
+            <CalendarTimelineView
+              notes={notes}
+              skinBadge={SKIN_BADGE}
+              showLunarCalendar={config?.show_lunar_calendar ?? true}
+              onOpenNote={(note) => void handleOpenNote(note)}
+              onToggleTodo={(t) => void handleToggleTodo(t)}
+              onCreateNoteForDate={(dateKey) => void handleCreateNoteForDate(dateKey)}
+            />
           )}
 
           {tab === "todos" && (
