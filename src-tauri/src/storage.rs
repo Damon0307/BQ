@@ -1754,6 +1754,11 @@ mod tests {
         let restored = engine.restore_revision(&created.id, oldest.id).unwrap();
         assert!(restored.content.contains("- [ ] 购买宣纸"));
 
+        // Restoring a previous body creates a new revision of its own.
+        let after_restore = engine.list_revisions(&created.id).unwrap();
+        assert_eq!(after_restore.len(), revs.len()+1);
+        let expected_history = serde_json::to_value(after_restore).unwrap();
+
         // Encrypt / unlock / remove lock
         let locked = engine.lock_note(&created.id, "ink-2026").unwrap();
         assert!(locked.locked);
@@ -1775,10 +1780,17 @@ mod tests {
         assert!(Path::new(&backup.path).exists());
         assert!(backup.size_bytes > 0);
         let mut zip = zip::ZipArchive::new(fs::File::open(backup.path).unwrap()).unwrap();
-        assert!(zip.by_name("bq.db").unwrap().size()>0);
-        assert_eq!(engine.list_revisions(&created.id).unwrap().len(), revs.len());
+        let snapshot = tmp.path().join("restored.db");
+        std::io::copy(&mut zip.by_name("bq.db").unwrap(), &mut fs::File::create(&snapshot).unwrap()).unwrap();
+        let db = Connection::open(snapshot).unwrap();
+        let check: String = db.query_row("PRAGMA integrity_check",[],|r|r.get(0)).unwrap();
+        assert_eq!(check,"ok");
+        let encrypted: String = db.query_row("SELECT payload FROM sealed_history WHERE note_id=?1",
+            [&created.id],|r|r.get(0)).unwrap();
+        assert!(is_encrypted_block(&encrypted));
+        assert_eq!(serde_json::to_value(engine.list_revisions(&created.id).unwrap()).unwrap(), expected_history);
         engine.remove_note_lock(&created.id,"ink-2026").unwrap();
-        assert_eq!(engine.list_revisions(&created.id).unwrap().len(), revs.len());
+        assert_eq!(serde_json::to_value(engine.list_revisions(&created.id).unwrap()).unwrap(), expected_history);
         let mut renamed = engine.get_raw_note(&created.id).unwrap().unwrap();
         renamed.title = "模拟写入失败".into();
         let blocked = engine.paths.notes_dir.join(safe_note_filename(&renamed.title,&renamed.id)).with_extension("md.tmp");
