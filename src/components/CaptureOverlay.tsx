@@ -39,14 +39,22 @@ export const CaptureOverlay: React.FC = () => {
     }
     const scaleX = capture.width / window.innerWidth;
     const scaleY = capture.height / window.innerHeight;
-    await api.finishCapturePin(
-      Math.round(rect.x * scaleX),
-      Math.round(rect.y * scaleY),
-      Math.round(rect.w * scaleX),
-      Math.round(rect.h * scaleY),
-      capture.origin_x + rect.x,
-      capture.origin_y + rect.y
-    );
+    const dpr = window.devicePixelRatio || 1;
+    try {
+      await api.finishCapturePin(
+        Math.round(rect.x * scaleX),
+        Math.round(rect.y * scaleY),
+        Math.round(rect.w * scaleX),
+        Math.round(rect.h * scaleY),
+        Math.round(capture.origin_x / dpr + rect.x),
+        Math.round(capture.origin_y / dpr + rect.y),
+        Math.round(rect.w),
+        Math.round(rect.h)
+      );
+    } catch (err) {
+      console.error("Failed to finish capture pin:", err);
+      void api.cancelCapturePin().catch(() => {});
+    }
   };
 
   return (
@@ -54,6 +62,7 @@ export const CaptureOverlay: React.FC = () => {
       className="relative h-screen w-screen cursor-crosshair select-none overflow-hidden bg-black/45"
       onMouseDown={(e) => {
         if (e.button !== 0) return;
+        if ((e.target as HTMLElement | null)?.closest(".bq-capture-cancel")) return;
         setStart({ x: e.clientX, y: e.clientY });
         setCurrent({ x: e.clientX, y: e.clientY });
       }}
@@ -63,7 +72,7 @@ export const CaptureOverlay: React.FC = () => {
       onMouseUp={() => void handleMouseUp()}
       onContextMenu={(e) => {
         e.preventDefault();
-        void api.cancelCapturePin();
+        void api.cancelCapturePin().catch(() => {});
       }}
     >
       {capture && (
@@ -78,6 +87,16 @@ export const CaptureOverlay: React.FC = () => {
       <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded-full bg-black/75 px-4 py-1.5 text-xs text-white shadow-lg">
         拖拽框选区域后松开鼠标即可贴图到桌面 · 右键或 Esc 取消
       </div>
+
+      <button
+        type="button"
+        onMouseDown={(e) => e.stopPropagation()}
+        onMouseUp={(e) => e.stopPropagation()}
+        onClick={() => void api.cancelCapturePin().catch(() => {})}
+        className="bq-capture-cancel absolute top-4 right-5 z-10 cursor-pointer rounded-full bg-black/75 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg hover:bg-red-600/85"
+      >
+        取消 (Esc)
+      </button>
 
       {rect && rect.w > 2 && rect.h > 2 && (
         <div

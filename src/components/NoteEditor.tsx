@@ -97,16 +97,33 @@ function renderInline(
 
 const ResolvedImage: React.FC<{ src: string; alt: string }> = ({ src, alt }) => {
   const [url, setUrl] = useState<string>("");
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let mounted = true;
-    api.readAssetDataUrl(src).then((resolved) => {
-      if (mounted) setUrl(resolved);
-    });
+    setFailed(false);
+    api
+      .readAssetDataUrl(src)
+      .then((resolved) => {
+        if (!mounted) return;
+        if (resolved) setUrl(resolved);
+        else setFailed(true);
+      })
+      .catch(() => {
+        if (mounted) setFailed(true);
+      });
     return () => {
       mounted = false;
     };
   }, [src]);
+
+  if (failed) {
+    return (
+      <div className="my-1.5 rounded-md border border-dashed px-3 py-2 text-xs opacity-65">
+        图片附件加载失败 ({alt || src})
+      </div>
+    );
+  }
 
   if (!url) {
     return (
@@ -127,9 +144,13 @@ const CalcPill: React.FC<{ lineText: string }> = ({ lineText }) => {
       type="button"
       onClick={(e) => {
         e.stopPropagation();
-        void api.copyTextToClipboard(calc.result);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1100);
+        void api
+          .copyTextToClipboard(calc.result)
+          .then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1100);
+          })
+          .catch(() => {});
       }}
       title="点击复制计算结果"
       className="ml-2 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[0.82em] font-semibold transition hover:opacity-90 cursor-pointer"

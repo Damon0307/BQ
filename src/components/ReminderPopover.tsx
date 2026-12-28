@@ -38,10 +38,12 @@ export const ReminderPopover: React.FC<ReminderPopoverProps> = ({
     (existing?.repeat_rule as RepeatRule) || "none"
   );
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setError("");
     try {
       const fireAt = new Date(dateTime).toISOString();
       const saved = await api.upsertReminder({
@@ -55,6 +57,8 @@ export const ReminderPopover: React.FC<ReminderPopoverProps> = ({
       });
       onSaved(saved);
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存提醒失败");
     } finally {
       setSaving(false);
     }
@@ -62,14 +66,19 @@ export const ReminderPopover: React.FC<ReminderPopoverProps> = ({
 
   const handleDelete = async () => {
     if (!existing) return;
-    await api.deleteReminder(existing.id);
-    onDeleted?.(existing.id);
-    onClose();
+    setError("");
+    try {
+      await api.deleteReminder(existing.id);
+      onDeleted?.(existing.id);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除提醒失败");
+    }
   };
 
   return (
     <div
-      className="bq-no-drag absolute top-11 right-2.5 z-40 w-64 rounded-xl border p-3 text-xs shadow-xl"
+      className="bq-no-drag absolute top-[44px] right-2.5 z-40 w-64 rounded-xl border p-3 text-xs shadow-xl"
       style={{
         background: "var(--bq-bg)",
         borderColor: "var(--bq-border)",
@@ -89,6 +98,12 @@ export const ReminderPopover: React.FC<ReminderPopoverProps> = ({
           <X size={13} />
         </button>
       </div>
+
+      {error && (
+        <div className="mb-2 rounded px-2 py-1 text-[11px]" style={{ color: "var(--bq-danger)", background: "rgba(196,60,53,0.1)" }}>
+          {error}
+        </div>
+      )}
 
       <form onSubmit={handleSave} className="space-y-2.5">
         <div>

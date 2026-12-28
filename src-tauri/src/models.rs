@@ -190,7 +190,7 @@ pub struct ClipboardItem {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ShortcutConfig {
     pub new_note: String,
     pub toggle_all: String,

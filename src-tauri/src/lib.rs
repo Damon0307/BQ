@@ -59,41 +59,44 @@ fn register_shortcuts(app: &tauri::AppHandle, state: &AppState) {
                 if event.state() != ShortcutState::Pressed {
                     return;
                 }
-                let app_state = app_handle.state::<AppState>();
-                match action_name {
-                    "new_note" => {
-                        if let Ok(mut guard) = app_state.storage.lock() {
-                            if let Ok(note) = guard.create_note(None, None, None) {
-                                drop(guard);
-                                let _ = open_or_focus_note_window(app_handle, &note);
-                                let _ = app_handle.emit("bq://notes-changed", ());
+                let app = app_handle.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let app_state = app.state::<AppState>();
+                    match action_name {
+                        "new_note" => {
+                            if let Ok(mut guard) = app_state.storage.lock() {
+                                if let Ok(note) = guard.create_note(None, None, None) {
+                                    drop(guard);
+                                    let _ = open_or_focus_note_window(&app, &note);
+                                    let _ = app.emit("bq://notes-changed", ());
+                                }
                             }
                         }
+                        "toggle_all" => {
+                            let _ = toggle_all_notes(&app, &app_state);
+                        }
+                        "quick_search" => {
+                            let _ = open_or_focus_hub(&app);
+                            let _ = app.emit("bq://focus-search", ());
+                        }
+                        "quick_capture" => {
+                            let _ = open_or_focus_quick_capture(&app);
+                        }
+                        "boss_key" => {
+                            let _ = toggle_boss_key(&app, &app_state);
+                        }
+                        "capture_pin" => {
+                            let _ = start_screen_capture(&app, &app_state);
+                        }
+                        "clipboard_panel" => {
+                            let _ = open_or_focus_clipboard(&app);
+                        }
+                        "unlock_click_through" => {
+                            let _ = unlock_all_click_through(&app, &app_state);
+                        }
+                        _ => {}
                     }
-                    "toggle_all" => {
-                        let _ = toggle_all_notes(app_handle, &app_state);
-                    }
-                    "quick_search" => {
-                        let _ = open_or_focus_hub(app_handle);
-                        let _ = app_handle.emit("bq://focus-search", ());
-                    }
-                    "quick_capture" => {
-                        let _ = open_or_focus_quick_capture(app_handle);
-                    }
-                    "boss_key" => {
-                        let _ = toggle_boss_key(app_handle, &app_state);
-                    }
-                    "capture_pin" => {
-                        let _ = start_screen_capture(app_handle, &app_state);
-                    }
-                    "clipboard_panel" => {
-                        let _ = open_or_focus_clipboard(app_handle);
-                    }
-                    "unlock_click_through" => {
-                        let _ = unlock_all_click_through(app_handle, &app_state);
-                    }
-                    _ => {}
-                }
+                });
             });
     }
 }
@@ -136,62 +139,67 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("BQ 便携便签 v0.3.5")
+        .tooltip("BQ 便携便签 v0.3.6")
         .on_menu_event(|app_handle, event| {
-            let state = app_handle.state::<AppState>();
-            match event.id.as_ref() {
-                "open_hub" => {
-                    let _ = open_or_focus_hub(app_handle);
-                }
-                "quick_cap" => {
-                    let _ = open_or_focus_quick_capture(app_handle);
-                }
-                "new_celadon" => {
-                    if let Ok(mut guard) = state.storage.lock() {
-                        if let Ok(note) = guard.create_note(Some(SkinId::ClassicPaper), None, None) {
-                            drop(guard);
-                            let _ = open_or_focus_note_window(app_handle, &note);
-                            let _ = app_handle.emit("bq://notes-changed", ());
-                        }
-                    }
-                }
-                "new_snow" => {
-                    if let Ok(mut guard) = state.storage.lock() {
-                        if let Ok(note) = guard.create_note(Some(SkinId::TibetSnow), None, None) {
-                            drop(guard);
-                            let _ = open_or_focus_note_window(app_handle, &note);
-                            let _ = app_handle.emit("bq://notes-changed", ());
-                        }
-                    }
-                }
-                "arrange_right" => {
-                    let _ = arrange_desktop_notes(app_handle, &state, "right");
-                }
-                "arrange_grid" => {
-                    let _ = arrange_desktop_notes(app_handle, &state, "grid");
-                }
-                "capture" => {
-                    let _ = start_screen_capture(app_handle, &state);
-                }
-                "clipboard" => {
-                    let _ = open_or_focus_clipboard(app_handle);
-                }
-                "unlock_ct" => {
-                    let _ = unlock_all_click_through(app_handle, &state);
-                }
-                "boss_key" => {
-                    let _ = toggle_boss_key(app_handle, &state);
-                }
-                "backup" => {
-                    if let Ok(guard) = state.storage.lock() {
-                        let _ = guard.create_backup_zip();
-                    }
-                }
-                "quit" => {
-                    app_handle.exit(0);
-                }
-                _ => {}
+            let id = event.id.as_ref().to_string();
+            if id == "quit" {
+                app_handle.exit(0);
+                return;
             }
+            let app = app_handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let state = app.state::<AppState>();
+                match id.as_str() {
+                    "open_hub" => {
+                        let _ = open_or_focus_hub(&app);
+                    }
+                    "quick_cap" => {
+                        let _ = open_or_focus_quick_capture(&app);
+                    }
+                    "new_celadon" => {
+                        if let Ok(mut guard) = state.storage.lock() {
+                            if let Ok(note) = guard.create_note(Some(SkinId::ClassicPaper), None, None) {
+                                drop(guard);
+                                let _ = open_or_focus_note_window(&app, &note);
+                                let _ = app.emit("bq://notes-changed", ());
+                            }
+                        }
+                    }
+                    "new_snow" => {
+                        if let Ok(mut guard) = state.storage.lock() {
+                            if let Ok(note) = guard.create_note(Some(SkinId::TibetSnow), None, None) {
+                                drop(guard);
+                                let _ = open_or_focus_note_window(&app, &note);
+                                let _ = app.emit("bq://notes-changed", ());
+                            }
+                        }
+                    }
+                    "arrange_right" => {
+                        let _ = arrange_desktop_notes(&app, &state, "right");
+                    }
+                    "arrange_grid" => {
+                        let _ = arrange_desktop_notes(&app, &state, "grid");
+                    }
+                    "capture" => {
+                        let _ = start_screen_capture(&app, &state);
+                    }
+                    "clipboard" => {
+                        let _ = open_or_focus_clipboard(&app);
+                    }
+                    "unlock_ct" => {
+                        let _ = unlock_all_click_through(&app, &state);
+                    }
+                    "boss_key" => {
+                        let _ = toggle_boss_key(&app, &state);
+                    }
+                    "backup" => {
+                        if let Ok(guard) = state.storage.lock() {
+                            let _ = guard.create_backup_zip();
+                        }
+                    }
+                    _ => {}
+                }
+            });
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -200,7 +208,10 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 ..
             } = event
             {
-                let _ = open_or_focus_hub(tray.app_handle());
+                let app = tray.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = open_or_focus_hub(&app);
+                });
             }
         });
 
@@ -266,14 +277,25 @@ pub fn run() {
                 clipboard_cfg_for_monitor,
             );
 
-            // Restore pinned desktop notes on startup
-            if let Ok(guard) = storage_arc.lock() {
-                if let Ok(notes) = guard.list_notes(false) {
-                    for note in notes.into_iter().filter(|n| n.pinned && !n.archived) {
-                        let _ = open_or_focus_note_window(&handle, &note);
-                    }
+            // Restore pinned desktop notes off the main thread after hub finishes initial setup
+            let restore_handle = handle.clone();
+            let restore_storage = Arc::clone(&storage_arc);
+            tauri::async_runtime::spawn_blocking(move || {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                let pinned_notes = if let Ok(guard) = restore_storage.lock() {
+                    guard
+                        .list_notes(false)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|n| n.pinned && !n.archived)
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                for note in pinned_notes {
+                    let _ = open_or_focus_note_window(&restore_handle, &note);
                 }
-            }
+            });
 
             Ok(())
         })

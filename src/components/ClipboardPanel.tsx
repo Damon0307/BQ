@@ -27,24 +27,40 @@ export const ClipboardPanel: React.FC<ClipboardPanelProps> = ({
   }, [items, query]);
 
   const handleCopy = async (item: ClipboardItem) => {
-    await api.copyTextToClipboard(item.content);
-    setCopiedId(item.id);
-    window.setTimeout(() => setCopiedId(null), 1200);
+    try {
+      await api.copyTextToClipboard(item.content);
+      setCopiedId(item.id);
+      window.setTimeout(() => setCopiedId(null), 1200);
+    } catch (err) {
+      console.error("Failed to copy clipboard item:", err);
+    }
   };
 
   const handleToNote = async (item: ClipboardItem) => {
-    const note = await api.clipboardItemToNote(item);
-    onConvertedToNote(note);
+    try {
+      const note = await api.clipboardItemToNote(item);
+      onConvertedToNote(note);
+    } catch (err) {
+      console.error("Failed to convert clipboard item to note:", err);
+    }
   };
 
   const handleDelete = async (id: string) => {
-    await api.deleteClipboardItem(id);
-    onRefresh();
+    try {
+      await api.deleteClipboardItem(id);
+      onRefresh();
+    } catch (err) {
+      console.error("Failed to delete clipboard item:", err);
+    }
   };
 
   const handleClear = async () => {
-    await api.clearClipboard();
-    onRefresh();
+    try {
+      await api.clearClipboard();
+      onRefresh();
+    } catch (err) {
+      console.error("Failed to clear clipboard:", err);
+    }
   };
 
   return (

@@ -273,6 +273,7 @@ export const api = {
     const st = loadMock();
     return st.notes
       .filter((n) => includeDeleted || !n.deleted)
+      .map((n) => ({ ...n }))
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at));
   },
 
@@ -281,7 +282,8 @@ export const api = {
       return invoke<Note | null>("get_note", { id });
     }
     const st = loadMock();
-    return st.notes.find((n) => n.id === id) ?? null;
+    const found = st.notes.find((n) => n.id === id);
+    return found ? { ...found } : null;
   },
 
   async createNote(opts?: {
@@ -382,7 +384,7 @@ export const api = {
     if (!target) throw new Error("Not found");
     target.deleted = false;
     saveMock(st);
-    return target;
+    return { ...target };
   },
 
   async permanentDeleteNote(id: string): Promise<void> {
@@ -514,7 +516,7 @@ export const api = {
     target.locked = true;
     target.is_unlocked = false;
     saveMock(st);
-    return target;
+    return { ...target };
   },
 
   async relockNote(noteId: string): Promise<Note> {
@@ -526,7 +528,7 @@ export const api = {
     if (!target) throw new Error("Not found");
     target.is_unlocked = false;
     saveMock(st);
-    return target;
+    return { ...target };
   },
 
   async unlockNote(noteId: string, password: string): Promise<Note> {
@@ -541,7 +543,7 @@ export const api = {
     }
     target.is_unlocked = true;
     saveMock(st);
-    return target;
+    return { ...target };
   },
 
   async removeNoteLock(noteId: string, password: string): Promise<Note> {
@@ -558,7 +560,7 @@ export const api = {
     target.locked = false;
     target.is_unlocked = true;
     saveMock(st);
-    return target;
+    return { ...target };
   },
 
   async savePastedImage(dataBase64: string, ext = "png"): Promise<string> {
@@ -603,14 +605,14 @@ export const api = {
     if (isTauriRuntime()) {
       return invoke<BackupInfo[]>("list_backups");
     }
-    return loadMock().backups;
+    return [...loadMock().backups];
   },
 
   async listReminders(): Promise<Reminder[]> {
     if (isTauriRuntime()) {
       return invoke<Reminder[]>("list_reminders");
     }
-    return loadMock().reminders;
+    return [...loadMock().reminders];
   },
 
   async upsertReminder(reminder: Reminder): Promise<Reminder> {
@@ -639,7 +641,7 @@ export const api = {
     if (isTauriRuntime()) {
       return invoke<ClipboardItem[]>("list_clipboard");
     }
-    return loadMock().clipboard;
+    return [...loadMock().clipboard];
   },
 
   async deleteClipboardItem(id: string): Promise<void> {
@@ -696,10 +698,21 @@ export const api = {
     w: number,
     h: number,
     screenX: number,
-    screenY: number
+    screenY: number,
+    logicalW?: number,
+    logicalH?: number
   ): Promise<string> {
     if (isTauriRuntime()) {
-      return invoke<string>("finish_capture_pin", { x, y, w, h, screenX, screenY });
+      return invoke<string>("finish_capture_pin", {
+        x,
+        y,
+        w,
+        h,
+        screenX,
+        screenY,
+        logicalW: logicalW ?? null,
+        logicalH: logicalH ?? null,
+      });
     }
     return "";
   },
@@ -724,7 +737,8 @@ export const api = {
     if (isTauriRuntime()) {
       return invoke<AppConfig>("get_config");
     }
-    return loadMock().config;
+    const cfg = loadMock().config;
+    return { ...cfg, shortcuts: { ...cfg.shortcuts } };
   },
 
   async saveConfig(config: AppConfig): Promise<AppConfig> {

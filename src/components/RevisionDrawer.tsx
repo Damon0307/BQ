@@ -18,6 +18,7 @@ export const RevisionDrawer: React.FC<RevisionDrawerProps> = ({
   const [revisions, setRevisions] = useState<NoteRevision[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -27,6 +28,9 @@ export const RevisionDrawer: React.FC<RevisionDrawerProps> = ({
         if (!active) return;
         setRevisions(list);
         if (list.length > 0) setSelectedId(list[0].id);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "读取历史版本失败");
       })
       .finally(() => active && setLoading(false));
     return () => {
@@ -39,14 +43,19 @@ export const RevisionDrawer: React.FC<RevisionDrawerProps> = ({
 
   const handleRestore = async () => {
     if (!selected) return;
-    const restored = await api.restoreRevision(note.id, selected.id);
-    onRestored(restored);
-    onClose();
+    setError("");
+    try {
+      const restored = await api.restoreRevision(note.id, selected.id);
+      onRestored(restored);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "恢复历史版本失败");
+    }
   };
 
   return (
     <div
-      className="bq-no-drag absolute inset-x-0 top-11 bottom-0 z-30 flex flex-col"
+      className="bq-no-drag absolute inset-x-0 top-[44px] bottom-0 z-30 flex flex-col"
       style={{ background: "var(--bq-bg)" }}
     >
       <div
@@ -65,6 +74,19 @@ export const RevisionDrawer: React.FC<RevisionDrawerProps> = ({
           <X size={14} />
         </button>
       </div>
+
+      {error && (
+        <div
+          className="border-b px-3 py-1.5 text-[11px]"
+          style={{
+            borderColor: "var(--bq-border)",
+            color: "var(--bq-danger)",
+            background: "rgba(196,60,53,0.1)",
+          }}
+        >
+          {error}
+        </div>
+      )}
 
       {loading ? (
         <div className="flex flex-1 items-center justify-center text-xs opacity-60">

@@ -135,14 +135,25 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const [addingWs, setAddingWs] = useState(false);
   const [wsDraft, setWsDraft] = useState("");
   const [recordingKey, setRecordingKey] = useState<keyof ShortcutConfig | null>(null);
+  const [creatingNote, setCreatingNote] = useState(false);
+  const [fontSizeDraft, setFontSizeDraft] = useState(16);
+  const [sealDraft, setSealDraft] = useState("钉");
   const [toast, setToast] = useState<string>("");
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
+  const fontDraftTimerRef = useRef<number | null>(null);
+  const sealDraftTimerRef = useRef<number | null>(null);
   const templatesMenuRef = useRef<HTMLDivElement | null>(null);
   const templates = useMemo(() => getBuiltInTemplates(), []);
   const lunar = useMemo(() => getLunarInfo(), []);
+
+  useEffect(() => {
+    if (!config) return;
+    if (!fontDraftTimerRef.current) setFontSizeDraft(config.default_font_size ?? 16);
+    if (!sealDraftTimerRef.current) setSealDraft(config.seal_char ?? "钉");
+  }, [config?.default_font_size, config?.seal_char]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -157,6 +168,8 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (refreshTimerRef.current) window.clearTimeout(refreshTimerRef.current);
+      if (fontDraftTimerRef.current) window.clearTimeout(fontDraftTimerRef.current);
+      if (sealDraftTimerRef.current) window.clearTimeout(sealDraftTimerRef.current);
     };
   }, []);
 
@@ -304,6 +317,8 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const sealChar = (config?.seal_char || "钉").trim().slice(0, 1) || "钉";
 
   const handleCreateNote = async (skin?: SkinId) => {
+    if (creatingNote) return;
+    setCreatingNote(true);
     try {
       const created = await api.createNote({ skin, openWindow: true });
       await refreshAll();
@@ -311,6 +326,8 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       showToast("已新建便签并打开桌面窗口");
     } catch {
       showToast("新建便签失败，请稍后重试");
+    } finally {
+      setCreatingNote(false);
     }
   };
 
@@ -495,7 +512,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         onMouseDown={(e) => void startWindowDragSafely(e)}
       >
         <div className="flex items-center gap-3">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.5" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.6" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -521,7 +538,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.5 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.6 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -561,22 +578,14 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
           <button
             type="button"
-            onClick={() => void handleCreateNote("classic-paper")}
-            className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[13px] font-medium text-white shadow-sm transition opacity-95 hover:opacity-100 cursor-pointer"
+            disabled={creatingNote}
+            onClick={() => void handleCreateNote()}
+            title="按当前默认皮肤新建一张桌面便签"
+            className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[13px] font-medium text-white shadow-sm transition opacity-95 hover:opacity-100 disabled:cursor-wait disabled:opacity-60 cursor-pointer"
             style={{ background: "var(--bq-accent)" }}
           >
             <Plus size={14} />
-            青烟
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleCreateNote("tibet-snow")}
-            className="flex items-center gap-1 rounded-lg border px-3 py-1.5 text-[13px] transition hover:bg-black/10 cursor-pointer"
-            style={{ borderColor: "var(--bq-border)", background: "var(--bq-surface)" }}
-          >
-            <Plus size={14} />
-            雪山
+            {creatingNote ? "创建中..." : "新建便签"}
           </button>
 
           <div ref={templatesMenuRef} className="relative">
@@ -1146,11 +1155,17 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          await api.deleteReminder(rem.id);
-                          await refreshAll();
+                          try {
+                            await api.deleteReminder(rem.id);
+                            await refreshAll();
+                            showToast("已删除提醒");
+                          } catch {
+                            showToast("删除提醒失败");
+                          }
                         }}
                         className="rounded p-2 hover:bg-black/10 cursor-pointer"
                         style={{ color: "var(--bq-danger)" }}
+                        title="删除提醒"
                       >
                         <Trash2 size={16} />
                       </button>
@@ -1171,9 +1186,13 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      await api.emptyTrash();
-                      await refreshAll();
-                      showToast("已清空回收站");
+                      try {
+                        await api.emptyTrash();
+                        await refreshAll();
+                        showToast("已清空回收站");
+                      } catch {
+                        showToast("清空回收站失败");
+                      }
                     }}
                     className="rounded-lg border px-3 py-1.5 text-sm cursor-pointer"
                     style={{
@@ -1212,9 +1231,13 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
-                            await api.restoreNote(n.id);
-                            await refreshAll();
-                            showToast("已恢复便签");
+                            try {
+                              await api.restoreNote(n.id);
+                              await refreshAll();
+                              showToast("已恢复便签");
+                            } catch {
+                              showToast("恢复便签失败");
+                            }
                           }}
                           className="flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs hover:bg-black/10 cursor-pointer"
                           style={{ borderColor: "var(--bq-border)" }}
@@ -1225,8 +1248,13 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
-                            await api.permanentDeleteNote(n.id);
-                            await refreshAll();
+                            try {
+                              await api.permanentDeleteNote(n.id);
+                              await refreshAll();
+                              showToast("已彻底删除便签");
+                            } catch {
+                              showToast("彻底删除失败");
+                            }
                           }}
                           className="rounded-lg p-2 hover:bg-black/10 cursor-pointer"
                           style={{ color: "var(--bq-danger)" }}
@@ -1319,13 +1347,11 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       </span>
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-semibold" style={{ color: "var(--bq-accent)" }}>
-                          {config.default_font_size ?? 16}px
+                          {fontSizeDraft}px
                         </span>
                         <button
                           type="button"
-                          onClick={() =>
-                            void handleApplyFontSizeToAll(config.default_font_size ?? 16)
-                          }
+                          onClick={() => void handleApplyFontSizeToAll(fontSizeDraft)}
                           className="rounded-md border px-2 py-0.5 text-xs transition hover:bg-black/10 cursor-pointer"
                           style={{ borderColor: "var(--bq-border)" }}
                           title="将当前字号一键应用到所有已有便签"
@@ -1338,10 +1364,18 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       type="range"
                       min={14}
                       max={24}
-                      value={config.default_font_size ?? 16}
-                      onChange={(e) =>
-                        void handleUpdateConfig({ default_font_size: Number(e.target.value) })
-                      }
+                      value={fontSizeDraft}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setFontSizeDraft(val);
+                        if (fontDraftTimerRef.current) {
+                          window.clearTimeout(fontDraftTimerRef.current);
+                        }
+                        fontDraftTimerRef.current = window.setTimeout(() => {
+                          fontDraftTimerRef.current = null;
+                          void handleUpdateConfig({ default_font_size: val });
+                        }, 180);
+                      }}
                       className="w-full accent-[var(--bq-accent)]"
                     />
                   </div>
@@ -1355,14 +1389,33 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="font-medium opacity-85">自定义便签印章刻字</span>
                     <div className="flex items-center gap-2">
-                      <VermilionSeal char={sealChar} />
+                      <VermilionSeal char={(sealDraft || "钉").trim().slice(0, 1) || "钉"} />
                       <input
                         type="text"
                         maxLength={2}
-                        value={config.seal_char ?? "钉"}
-                        onChange={(e) =>
-                          void handleUpdateConfig({ seal_char: e.target.value || "钉" })
-                        }
+                        value={sealDraft}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setSealDraft(next);
+                          if (sealDraftTimerRef.current) {
+                            window.clearTimeout(sealDraftTimerRef.current);
+                          }
+                          sealDraftTimerRef.current = window.setTimeout(() => {
+                            sealDraftTimerRef.current = null;
+                            void handleUpdateConfig({
+                              seal_char: next.trim() || "钉",
+                            });
+                          }, 250);
+                        }}
+                        onBlur={() => {
+                          if (sealDraftTimerRef.current) {
+                            window.clearTimeout(sealDraftTimerRef.current);
+                            sealDraftTimerRef.current = null;
+                            void handleUpdateConfig({
+                              seal_char: sealDraft.trim() || "钉",
+                            });
+                          }
+                        }}
                         className="w-16 rounded-md border px-2 py-1 text-center text-sm outline-none"
                         style={{
                           borderColor: "var(--bq-border)",
@@ -1377,7 +1430,14 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       <button
                         key={ch}
                         type="button"
-                        onClick={() => void handleUpdateConfig({ seal_char: ch })}
+                        onClick={() => {
+                          if (sealDraftTimerRef.current) {
+                            window.clearTimeout(sealDraftTimerRef.current);
+                            sealDraftTimerRef.current = null;
+                          }
+                          setSealDraft(ch);
+                          void handleUpdateConfig({ seal_char: ch });
+                        }}
                         className="rounded border px-2.5 py-1 font-serif text-sm transition cursor-pointer"
                         style={{
                           borderColor:

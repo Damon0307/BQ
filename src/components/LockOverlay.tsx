@@ -57,7 +57,7 @@ export const LockOverlay: React.FC<LockOverlayProps> = ({
 
   return (
     <div
-      className="bq-no-drag absolute inset-x-0 top-11 bottom-0 z-30 flex flex-col items-center justify-center p-5"
+      className="bq-no-drag absolute inset-x-0 top-[44px] bottom-0 z-30 flex flex-col items-center justify-center p-5"
       style={{ background: "var(--bq-bg)" }}
     >
       {onCancel && mode !== "unlock" && (

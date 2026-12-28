@@ -88,9 +88,13 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const [exportedHint, setExportedHint] = useState("");
   const [lockModal, setLockModal] = useState<"set-lock" | "remove-lock" | null>(null);
   const [dockPeeking, setDockPeeking] = useState(false);
+  const [sliderFontSize, setSliderFontSize] = useState(note.font_size || 16);
+  const [sliderOpacity, setSliderOpacity] = useState(Math.round(note.opacity * 100));
 
   const saveTimerRef = useRef<number | null>(null);
   const dockTimerRef = useRef<number | null>(null);
+  const fontTimerRef = useRef<number | null>(null);
+  const opacityTimerRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
   const lastNoteIdRef = useRef(note.id);
   const lastUnlockedRef = useRef(note.is_unlocked);
@@ -124,6 +128,14 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     void commitUpdate({ title: draft.title, content: draft.content });
   };
 
+  useEffect(() => {
+    if (!fontTimerRef.current) setSliderFontSize(note.font_size || 16);
+  }, [note.id, note.font_size]);
+
+  useEffect(() => {
+    if (!opacityTimerRef.current) setSliderOpacity(Math.round(note.opacity * 100));
+  }, [note.id, note.opacity]);
+
   // Sync external updates without clobbering active typing or cursor position
   useEffect(() => {
     const idChanged = lastNoteIdRef.current !== note.id;
@@ -151,6 +163,14 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       if (dockTimerRef.current) {
         window.clearTimeout(dockTimerRef.current);
         dockTimerRef.current = null;
+      }
+      if (fontTimerRef.current) {
+        window.clearTimeout(fontTimerRef.current);
+        fontTimerRef.current = null;
+      }
+      if (opacityTimerRef.current) {
+        window.clearTimeout(opacityTimerRef.current);
+        opacityTimerRef.current = null;
       }
     };
   }, [note.id]);
@@ -370,7 +390,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
       {/* Custom Frameless Title Bar */}
       <header
-        className="bq-drag-region relative z-20 flex h-11 shrink-0 cursor-move items-center justify-between gap-2 px-3"
+        className="bq-drag-region relative z-20 flex h-[44px] shrink-0 cursor-move items-center justify-between gap-2 px-3"
         style={{
           background: "var(--bq-bg-header)",
           borderBottom: "1px solid var(--bq-border)",
@@ -503,7 +523,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       {/* Click-outside dismiss layer for popovers */}
       {(showSkinPicker || showReminder) && !note.collapsed && (
         <div
-          className="bq-no-drag absolute inset-0 top-11 z-30 bg-black/5"
+          className="bq-no-drag absolute inset-0 top-[44px] z-30 bg-black/5"
           onMouseDown={() => {
             setShowSkinPicker(false);
             setShowReminder(false);
@@ -514,7 +534,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       {/* Skin + Workspace + Font Size + Opacity Popover */}
       {showSkinPicker && !note.collapsed && (
         <div
-          className="bq-no-drag absolute top-12 right-2.5 z-40 max-h-[calc(100%-92px)] w-72 overflow-y-auto rounded-xl border p-3.5 shadow-xl"
+          className="bq-no-drag absolute top-[48px] right-2.5 z-40 max-h-[calc(100%-92px)] w-72 overflow-y-auto rounded-xl border p-3.5 shadow-xl"
           style={{
             background: "var(--bq-bg)",
             borderColor: "var(--bq-border)",
@@ -579,16 +599,22 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             <div>
               <div className="mb-1 flex items-center justify-between opacity-80">
                 <span>正文清晰字号 (Ctrl+±)</span>
-                <span className="font-mono font-semibold">{note.font_size || 16}px</span>
+                <span className="font-mono font-semibold">{sliderFontSize}px</span>
               </div>
               <input
                 type="range"
                 min={13}
                 max={28}
-                value={note.font_size || 16}
-                onChange={(e) =>
-                  void commitUpdate({ font_size: Number(e.target.value) })
-                }
+                value={sliderFontSize}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setSliderFontSize(val);
+                  if (fontTimerRef.current) window.clearTimeout(fontTimerRef.current);
+                  fontTimerRef.current = window.setTimeout(() => {
+                    fontTimerRef.current = null;
+                    void commitUpdate({ font_size: val });
+                  }, 140);
+                }}
                 className="w-full accent-[var(--bq-accent)]"
               />
             </div>
@@ -596,16 +622,22 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             <div>
               <div className="mb-1 flex items-center justify-between opacity-80">
                 <span>窗口透明度 (Ctrl+滚轮)</span>
-                <span className="font-mono font-semibold">{Math.round(note.opacity * 100)}%</span>
+                <span className="font-mono font-semibold">{sliderOpacity}%</span>
               </div>
               <input
                 type="range"
                 min={30}
                 max={100}
-                value={Math.round(note.opacity * 100)}
-                onChange={(e) =>
-                  void commitUpdate({ opacity: Number(e.target.value) / 100 })
-                }
+                value={sliderOpacity}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setSliderOpacity(val);
+                  if (opacityTimerRef.current) window.clearTimeout(opacityTimerRef.current);
+                  opacityTimerRef.current = window.setTimeout(() => {
+                    opacityTimerRef.current = null;
+                    void commitUpdate({ opacity: val / 100 });
+                  }, 140);
+                }}
                 className="w-full accent-[var(--bq-accent)]"
               />
             </div>

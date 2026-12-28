@@ -286,6 +286,11 @@ pub fn attach_hub_close_handler(win: &tauri::WebviewWindow) {
 
 pub fn open_or_focus_hub(app: &AppHandle) -> Result<(), String> {
     if let Some(hub) = app.get_webview_window("hub") {
+        if let Some(state) = app.try_state::<AppState>() {
+            if let Ok(mut active) = state.boss_active.lock() {
+                *active = false;
+            }
+        }
         let _ = hub.show();
         let _ = hub.unminimize();
         let _ = hub.set_focus();
@@ -394,6 +399,12 @@ pub fn start_screen_capture(app: &AppHandle, state: &AppState) -> Result<(), Str
     if let Some(existing) = app.get_webview_window("capture-overlay") {
         let _ = existing.hide();
         let _ = existing.destroy();
+        for _ in 0..15 {
+            if app.get_webview_window("capture-overlay").is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     let meta = {
@@ -401,14 +412,25 @@ pub fn start_screen_capture(app: &AppHandle, state: &AppState) -> Result<(), Str
         cap.capture_now()?
     };
 
+    let scale = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let logical_x = meta.origin_x as f64 / scale;
+    let logical_y = meta.origin_y as f64 / scale;
+    let logical_w = (meta.width as f64 / scale).max(1.0);
+    let logical_h = (meta.height as f64 / scale).max(1.0);
+
     let win = WebviewWindowBuilder::new(
         app,
         "capture-overlay",
         WebviewUrl::App("index.html#capture".into()),
     )
     .title("BQ 截图贴图")
-    .position(meta.origin_x as f64, meta.origin_y as f64)
-    .inner_size(meta.width as f64, meta.height as f64)
+    .position(logical_x, logical_y)
+    .inner_size(logical_w, logical_h)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -453,8 +475,8 @@ pub fn arrange_desktop_notes(app: &AppHandle, state: &AppState, layout: &str) ->
     };
 
     let gap = 16.0;
-    let card_w = 340.0;
-    let card_h = 330.0;
+    let card_w = 380.0;
+    let card_h = 360.0;
 
     for (idx, (_label, win)) in note_wins.iter().enumerate() {
         let (x, y) = match layout {
@@ -538,7 +560,12 @@ pub fn toggle_boss_key(app: &AppHandle, state: &AppState) -> Result<bool, String
     let mut is_active = state.boss_active.lock().map_err(|e| e.to_string())?;
     let mut hidden_list = state.boss_hidden_labels.lock().map_err(|e| e.to_string())?;
 
-    if !*is_active {
+    let any_visible = app
+        .webview_windows()
+        .values()
+        .any(|w| w.is_visible().unwrap_or(false));
+
+    if !*is_active || any_visible {
         hidden_list.clear();
         for (label, win) in app.webview_windows() {
             if win.is_visible().unwrap_or(false) {
