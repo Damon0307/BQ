@@ -30,6 +30,8 @@ pub struct AppState {
     pub notes_visible: Arc<Mutex<bool>>,
     pub geom_tx: Sender<GeometryUpdate>,
     pub clipboard_cfg: Arc<ClipboardRuntimeConfig>,
+    pub http_client: reqwest::Client,
+    pub market_runtime: Arc<Mutex<crate::market::MarketRuntimeState>>,
 }
 
 /// Spawns a lightweight background worker that debounces window move/resize events

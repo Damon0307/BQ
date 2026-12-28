@@ -5,7 +5,7 @@ use crate::markdown::{
 };
 use crate::models::{
     AppConfig, BackupInfo, ClipboardItem, Note, NoteBounds, NoteRevision, NoteUpdatePayload,
-    Reminder, SkinId, TodoItem,
+    PriceAlert, PriceAlertLog, PriceAlertPayload, Reminder, SkinId, TodoItem, WatchStock,
 };
 use crate::portable::PortablePaths;
 use chrono::{DateTime, Datelike, Duration, Utc};
@@ -117,6 +117,46 @@ impl StorageEngine {
                 pinned INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS watchlist_items (
+                symbol TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS price_alerts (
+                id TEXT PRIMARY KEY,
+                symbol TEXT NOT NULL,
+                stock_name TEXT NOT NULL,
+                condition TEXT NOT NULL,
+                threshold REAL NOT NULL,
+                repeat_mode TEXT NOT NULL DEFAULT 'once',
+                cooldown_minutes INTEGER NOT NULL DEFAULT 30,
+                note TEXT NOT NULL DEFAULT '',
+                write_to_note INTEGER NOT NULL DEFAULT 0,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_triggered_at TEXT,
+                last_triggered_price REAL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_price_alerts_symbol ON price_alerts(symbol);
+
+            CREATE TABLE IF NOT EXISTS price_alert_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                alert_id TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                stock_name TEXT NOT NULL,
+                condition TEXT NOT NULL,
+                threshold REAL NOT NULL,
+                triggered_price REAL NOT NULL,
+                triggered_change_pct REAL NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                read INTEGER NOT NULL DEFAULT 0,
+                triggered_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_price_alert_logs_id ON price_alert_logs(id DESC);
             ",
         )
         .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))?;
@@ -1170,6 +1210,15 @@ impl StorageEngine {
                 .map_err(|e| e.to_string())?;
             zip.write_all(&cfg_bytes).map_err(|e| e.to_string())?;
         }
+        let market_backup = serde_json::json!({
+            "watchlist": self.list_watchlist().unwrap_or_default(),
+            "alerts": self.list_price_alerts().unwrap_or_default(),
+        });
+        if let Ok(market_bytes) = serde_json::to_vec_pretty(&market_backup) {
+            zip.start_file("market_watch.json", options)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(&market_bytes).map_err(|e| e.to_string())?;
+        }
         zip.finish().map_err(|e| e.to_string())?;
 
         // Retain the 10 most recent backups to keep portable folder lean.
@@ -1667,6 +1716,457 @@ impl StorageEngine {
             params![&note.id],
         );
         Ok(())
+    }
+
+    // ---- 自命不凡 (A-Share Market Watch & Price Alerts) ----
+
+    pub fn list_watchlist(&self) -> Result<Vec<WatchStock>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT symbol, name, pinned, sort_order, created_at
+                 FROM watchlist_items
+                 ORDER BY pinned DESC, sort_order ASC, created_at ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(WatchStock {
+                    symbol: row.get(0)?,
+                    name: row.get(1)?,
+                    pinned: row.get::<_, i64>(2)? != 0,
+                    sort_order: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn add_watch_stock(&self, symbol: &str, name: &str) -> Result<WatchStock, String> {
+        let now = Utc::now().to_rfc3339();
+        let next_order: i64 = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM watchlist_items",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(1);
+        let display_name = if name.trim().is_empty() {
+            symbol.to_string()
+        } else {
+            name.trim().to_string()
+        };
+        self.conn
+            .execute(
+                "INSERT INTO watchlist_items (symbol, name, pinned, sort_order, created_at)
+                 VALUES (?1, ?2, 0, ?3, ?4)
+                 ON CONFLICT(symbol) DO UPDATE SET name = CASE WHEN excluded.name != excluded.symbol THEN excluded.name ELSE watchlist_items.name END",
+                params![symbol, display_name, next_order, now],
+            )
+            .map_err(|e| e.to_string())?;
+        self.conn
+            .query_row(
+                "SELECT symbol, name, pinned, sort_order, created_at FROM watchlist_items WHERE symbol = ?1",
+                params![symbol],
+                |row| {
+                    Ok(WatchStock {
+                        symbol: row.get(0)?,
+                        name: row.get(1)?,
+                        pinned: row.get::<_, i64>(2)? != 0,
+                        sort_order: row.get(3)?,
+                        created_at: row.get(4)?,
+                    })
+                },
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn update_watch_stock_name(&self, symbol: &str, name: &str) {
+        let clean = name.trim();
+        if clean.is_empty() || clean == symbol {
+            return;
+        }
+        let _ = self.conn.execute(
+            "UPDATE watchlist_items SET name = ?1 WHERE symbol = ?2 AND (name = symbol OR name = '' OR name != ?1)",
+            params![clean, symbol],
+        );
+        let _ = self.conn.execute(
+            "UPDATE price_alerts SET stock_name = ?1 WHERE symbol = ?2 AND (stock_name = symbol OR stock_name = '')",
+            params![clean, symbol],
+        );
+    }
+
+    pub fn remove_watch_stock(&self, symbol: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM price_alerts WHERE symbol = ?1", params![symbol])
+            .map_err(|e| e.to_string())?;
+        self.conn
+            .execute("DELETE FROM watchlist_items WHERE symbol = ?1", params![symbol])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn toggle_pin_watch_stock(&self, symbol: &str) -> Result<WatchStock, String> {
+        self.conn
+            .execute(
+                "UPDATE watchlist_items SET pinned = CASE WHEN pinned = 0 THEN 1 ELSE 0 END WHERE symbol = ?1",
+                params![symbol],
+            )
+            .map_err(|e| e.to_string())?;
+        self.conn
+            .query_row(
+                "SELECT symbol, name, pinned, sort_order, created_at FROM watchlist_items WHERE symbol = ?1",
+                params![symbol],
+                |row| {
+                    Ok(WatchStock {
+                        symbol: row.get(0)?,
+                        name: row.get(1)?,
+                        pinned: row.get::<_, i64>(2)? != 0,
+                        sort_order: row.get(3)?,
+                        created_at: row.get(4)?,
+                    })
+                },
+            )
+            .map_err(|e| format!("未找到关注标的: {e}"))
+    }
+
+    pub fn list_price_alerts(&self) -> Result<Vec<PriceAlert>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, symbol, stock_name, condition, threshold, repeat_mode, cooldown_minutes,
+                        note, write_to_note, enabled, last_triggered_at, last_triggered_price, created_at
+                 FROM price_alerts
+                 ORDER BY created_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(PriceAlert {
+                    id: row.get(0)?,
+                    symbol: row.get(1)?,
+                    stock_name: row.get(2)?,
+                    condition: row.get(3)?,
+                    threshold: row.get(4)?,
+                    repeat_mode: row.get(5)?,
+                    cooldown_minutes: row.get::<_, i64>(6)?.max(1) as u32,
+                    note: row.get(7)?,
+                    write_to_note: row.get::<_, i64>(8)? != 0,
+                    enabled: row.get::<_, i64>(9)? != 0,
+                    last_triggered_at: row.get(10)?,
+                    last_triggered_price: row.get(11)?,
+                    created_at: row.get(12)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_price_alert(&self, payload: PriceAlertPayload) -> Result<PriceAlert, String> {
+        if !matches!(
+            payload.condition.as_str(),
+            "price_gte" | "price_lte" | "change_pct_gte" | "change_pct_lte"
+        ) {
+            return Err("不支持的提醒条件".into());
+        }
+        if !payload.threshold.is_finite() {
+            return Err("提醒阈值无效".into());
+        }
+        let repeat_mode = match payload.repeat_mode.as_str() {
+            "once" | "daily" | "cooldown" => payload.repeat_mode.clone(),
+            _ => "once".into(),
+        };
+        let threshold = match payload.condition.as_str() {
+            "change_pct_gte" | "change_pct_lte" => payload.threshold.abs(),
+            _ => {
+                if payload.threshold <= 0.0 {
+                    return Err("目标价格必须大于 0".into());
+                }
+                payload.threshold
+            }
+        };
+        let cooldown = payload.cooldown_minutes.max(1).min(1440);
+        let id = payload
+            .id
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let existing_meta: Option<(Option<String>, Option<f64>, String)> = self
+            .conn
+            .query_row(
+                "SELECT last_triggered_at, last_triggered_price, created_at FROM price_alerts WHERE id = ?1",
+                params![&id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let (last_triggered_at, last_triggered_price, created_at) =
+            existing_meta.unwrap_or_else(|| (None, None, Utc::now().to_rfc3339()));
+
+        self.conn
+            .execute(
+                "INSERT INTO price_alerts (
+                    id, symbol, stock_name, condition, threshold, repeat_mode, cooldown_minutes,
+                    note, write_to_note, enabled, last_triggered_at, last_triggered_price, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                ON CONFLICT(id) DO UPDATE SET
+                    stock_name = excluded.stock_name,
+                    condition = excluded.condition,
+                    threshold = excluded.threshold,
+                    repeat_mode = excluded.repeat_mode,
+                    cooldown_minutes = excluded.cooldown_minutes,
+                    note = excluded.note,
+                    write_to_note = excluded.write_to_note,
+                    enabled = excluded.enabled",
+                params![
+                    &id,
+                    &payload.symbol,
+                    &payload.stock_name,
+                    &payload.condition,
+                    threshold,
+                    &repeat_mode,
+                    cooldown as i64,
+                    payload.note.trim(),
+                    payload.write_to_note as i64,
+                    payload.enabled as i64,
+                    &last_triggered_at,
+                    last_triggered_price,
+                    &created_at
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+
+        Ok(PriceAlert {
+            id,
+            symbol: payload.symbol,
+            stock_name: payload.stock_name,
+            condition: payload.condition,
+            threshold,
+            repeat_mode,
+            cooldown_minutes: cooldown,
+            note: payload.note.trim().to_string(),
+            write_to_note: payload.write_to_note,
+            enabled: payload.enabled,
+            last_triggered_at,
+            last_triggered_price,
+            created_at,
+        })
+    }
+
+    pub fn delete_price_alert(&self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM price_alerts WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn reset_price_alert(&self, id: &str) -> Result<PriceAlert, String> {
+        self.conn
+            .execute(
+                "UPDATE price_alerts SET enabled = 1, last_triggered_at = NULL, last_triggered_price = NULL WHERE id = ?1",
+                params![id],
+            )
+            .map_err(|e| e.to_string())?;
+        self.list_price_alerts()?
+            .into_iter()
+            .find(|a| a.id == id)
+            .ok_or_else(|| "未找到该提醒规则".into())
+    }
+
+    pub fn mark_alert_triggered(
+        &self,
+        id: &str,
+        price: f64,
+        triggered_at: &str,
+        disable_after: bool,
+    ) -> Result<(), String> {
+        let enabled_sql = if disable_after { "0" } else { "enabled" };
+        self.conn
+            .execute(
+                &format!(
+                    "UPDATE price_alerts SET last_triggered_at = ?1, last_triggered_price = ?2, enabled = {enabled_sql} WHERE id = ?3"
+                ),
+                params![triggered_at, price, id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_price_alert_logs(&self, limit: usize) -> Result<Vec<PriceAlertLog>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, alert_id, symbol, stock_name, condition, threshold,
+                        triggered_price, triggered_change_pct, note, read, triggered_at
+                 FROM price_alert_logs
+                 ORDER BY id DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit.max(1).min(200) as i64], |row| {
+                Ok(PriceAlertLog {
+                    id: row.get(0)?,
+                    alert_id: row.get(1)?,
+                    symbol: row.get(2)?,
+                    stock_name: row.get(3)?,
+                    condition: row.get(4)?,
+                    threshold: row.get(5)?,
+                    triggered_price: row.get(6)?,
+                    triggered_change_pct: row.get(7)?,
+                    note: row.get(8)?,
+                    read: row.get::<_, i64>(9)? != 0,
+                    triggered_at: row.get(10)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn insert_price_alert_log(
+        &self,
+        alert: &PriceAlert,
+        triggered_price: f64,
+        triggered_change_pct: f64,
+        triggered_at: &str,
+    ) -> Result<PriceAlertLog, String> {
+        self.conn
+            .execute(
+                "INSERT INTO price_alert_logs (
+                    alert_id, symbol, stock_name, condition, threshold,
+                    triggered_price, triggered_change_pct, note, read, triggered_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)",
+                params![
+                    &alert.id,
+                    &alert.symbol,
+                    &alert.stock_name,
+                    &alert.condition,
+                    alert.threshold,
+                    triggered_price,
+                    triggered_change_pct,
+                    &alert.note,
+                    triggered_at
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        let row_id = self.conn.last_insert_rowid();
+        // Keep latest 100 logs
+        let _ = self.conn.execute(
+            "DELETE FROM price_alert_logs WHERE id NOT IN (SELECT id FROM price_alert_logs ORDER BY id DESC LIMIT 100)",
+            [],
+        );
+        Ok(PriceAlertLog {
+            id: row_id,
+            alert_id: alert.id.clone(),
+            symbol: alert.symbol.clone(),
+            stock_name: alert.stock_name.clone(),
+            condition: alert.condition.clone(),
+            threshold: alert.threshold,
+            triggered_price,
+            triggered_change_pct,
+            note: alert.note.clone(),
+            read: false,
+            triggered_at: triggered_at.to_string(),
+        })
+    }
+
+    pub fn mark_all_market_alerts_read(&self) -> Result<(), String> {
+        self.conn
+            .execute("UPDATE price_alert_logs SET read = 1 WHERE read = 0", [])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn clear_market_alert_logs(&self) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM price_alert_logs", [])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn append_market_alert_to_daily_note(
+        &mut self,
+        symbol: &str,
+        stock_name: &str,
+        summary: &str,
+    ) -> Result<Note, String> {
+        let bj_offset = chrono::FixedOffset::east_opt(8 * 3600).unwrap();
+        let bj_now = Utc::now().with_timezone(&bj_offset);
+        let date_str = bj_now.format("%Y-%m-%d").to_string();
+        let time_str = bj_now.format("%H:%M").to_string();
+        let title = format!("自命不凡复盘 · {date_str}");
+        let line = format!("- [{time_str}] **{stock_name}** (`{symbol}`) — {summary}");
+
+        let existing = self
+            .list_notes(false)?
+            .into_iter()
+            .find(|n| n.title == title && !n.locked);
+        if let Some(note) = existing {
+            let content = if note.content.trim().is_empty() {
+                line
+            } else {
+                format!("{}\n{}", note.content.trim_end(), line)
+            };
+            let mut tags = note.tags.clone();
+            if !tags.iter().any(|t| t == "盯盘") {
+                tags.push("盯盘".into());
+            }
+            return self.update_note(NoteUpdatePayload {
+                id: note.id,
+                title: None,
+                content: Some(content),
+                skin: None,
+                paper_color: None,
+                celadon_watermark: None,
+                ink_variant: None,
+                ink_watermark: None,
+                workspace: None,
+                tags: Some(tags),
+                pinned: None,
+                collapsed: None,
+                click_through: None,
+                edge_dock: None,
+                opacity: None,
+                font_size: None,
+                bounds: None,
+                archived: None,
+            });
+        }
+
+        let created = self.create_note(None, Some(title), Some(line))?;
+        self.update_note(NoteUpdatePayload {
+            id: created.id,
+            title: None,
+            content: None,
+            skin: None,
+            paper_color: None,
+            celadon_watermark: None,
+            ink_variant: None,
+            ink_watermark: None,
+            workspace: None,
+            tags: Some(vec!["盯盘".into()]),
+            pinned: None,
+            collapsed: None,
+            click_through: None,
+            edge_dock: None,
+            opacity: None,
+            font_size: None,
+            bounds: None,
+            archived: None,
+        })
     }
 }
 

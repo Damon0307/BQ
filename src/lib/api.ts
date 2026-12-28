@@ -4,13 +4,22 @@ import {
   AppConfig,
   BackupInfo,
   ClipboardItem,
+  MarketConfig,
+  MarketSnapshot,
   Note,
   NoteRevision,
   NoteUpdatePayload,
+  PriceAlert,
+  PriceAlertLog,
+  PriceAlertPayload,
+  QuoteSourceHealth,
   Reminder,
   ScreenCaptureResult,
   SkinId,
+  StockQuote,
+  StockSearchResult,
   TodoItem,
+  WatchStock,
 } from "../types";
 import { extractTodosClient, toggleTodoLineClient } from "./markdown";
 
@@ -30,6 +39,162 @@ interface MockState {
   passwords: Record<string, string>;
   assets: Record<string, string>;
   config: AppConfig;
+  watchlist?: WatchStock[];
+  quotes?: StockQuote[];
+  priceAlerts?: PriceAlert[];
+  priceAlertLogs?: PriceAlertLog[];
+  activeSource?: string;
+  lastMarketRefreshAt?: string;
+  sourceHealth?: QuoteSourceHealth[];
+}
+
+const DEFAULT_MARKET_CONFIG: MarketConfig = {
+  source_mode: "auto",
+  refresh_interval_secs: 10,
+  trading_hours_only: true,
+  color_scheme: "soft-cn",
+};
+
+const MOCK_POPULAR_A_SHARES: StockSearchResult[] = [
+  { symbol: "sh000001", code: "000001", name: "上证指数", market: "沪" },
+  { symbol: "sz399001", code: "399001", name: "深证成指", market: "深" },
+  { symbol: "sz399006", code: "399006", name: "创业板指", market: "深" },
+  { symbol: "sh600519", code: "600519", name: "贵州茅台", market: "沪" },
+  { symbol: "sz300750", code: "300750", name: "宁德时代", market: "深" },
+  { symbol: "sh601318", code: "601318", name: "中国平安", market: "沪" },
+  { symbol: "sh600036", code: "600036", name: "招商银行", market: "沪" },
+  { symbol: "sz000858", code: "000858", name: "五粮液", market: "深" },
+  { symbol: "sz002594", code: "002594", name: "比亚迪", market: "深" },
+  { symbol: "sh600900", code: "600900", name: "长江电力", market: "沪" },
+  { symbol: "sh510300", code: "510300", name: "沪深300ETF", market: "沪" },
+];
+
+function seedMockMarket(st: MockState) {
+  const now = new Date().toISOString();
+  if (!st.config.market) {
+    st.config.market = { ...DEFAULT_MARKET_CONFIG };
+  }
+  if (!st.watchlist) {
+    st.watchlist = [
+      { symbol: "sh000001", name: "上证指数", pinned: true, sort_order: 1, created_at: now },
+      { symbol: "sh600519", name: "贵州茅台", pinned: false, sort_order: 2, created_at: now },
+      { symbol: "sz300750", name: "宁德时代", pinned: false, sort_order: 3, created_at: now },
+    ];
+  }
+  if (!st.quotes) {
+    st.quotes = [
+      {
+        symbol: "sh000001",
+        name: "上证指数",
+        price: 3386.42,
+        prev_close: 3369.18,
+        open: 3371.05,
+        high: 3392.1,
+        low: 3365.8,
+        change: 17.24,
+        change_pct: 0.51,
+        volume: 3824100,
+        turnover: 45218000,
+        updated_at: now,
+        source: "tencent",
+      },
+      {
+        symbol: "sh600519",
+        name: "贵州茅台",
+        price: 1528.6,
+        prev_close: 1515.0,
+        open: 1518.0,
+        high: 1536.0,
+        low: 1511.2,
+        change: 13.6,
+        change_pct: 0.9,
+        volume: 28420,
+        turnover: 432600,
+        updated_at: now,
+        source: "tencent",
+      },
+      {
+        symbol: "sz300750",
+        name: "宁德时代",
+        price: 264.15,
+        prev_close: 268.3,
+        open: 267.0,
+        high: 269.5,
+        low: 262.8,
+        change: -4.15,
+        change_pct: -1.55,
+        volume: 215600,
+        turnover: 571800,
+        updated_at: now,
+        source: "tencent",
+      },
+    ];
+  }
+  if (!st.priceAlerts) {
+    st.priceAlerts = [
+      {
+        id: "demo-alert-maotai",
+        symbol: "sh600519",
+        stock_name: "贵州茅台",
+        condition: "price_gte",
+        threshold: 1550,
+        repeat_mode: "once",
+        cooldown_minutes: 30,
+        note: "关注突破压力位量能",
+        write_to_note: false,
+        enabled: true,
+        last_triggered_at: null,
+        last_triggered_price: null,
+        created_at: now,
+      },
+    ];
+  }
+  if (!st.priceAlertLogs) st.priceAlertLogs = [];
+  if (!st.activeSource) st.activeSource = "tencent";
+  if (!st.lastMarketRefreshAt) st.lastMarketRefreshAt = now;
+  if (!st.sourceHealth) {
+    st.sourceHealth = [
+      { id: "tencent", label: "腾讯财经", ok: true, latency_ms: 82, last_checked_at: now, last_error: null },
+      { id: "sina", label: "新浪财经", ok: true, latency_ms: 118, last_checked_at: now, last_error: null },
+      { id: "eastmoney", label: "东方财富", ok: true, latency_ms: 145, last_checked_at: now, last_error: null },
+    ];
+  }
+}
+
+function normalizeMockAShare(input: string): string {
+  const raw = input.trim().toLowerCase();
+  const stripped = raw
+    .replace(/\.(sh|ss|sz|bj)$/, "")
+    .replace(/^(sh|sz|bj)/, "");
+  if (!/^\d{6}$/.test(stripped)) {
+    throw new Error(`无法识别的 A 股代码：${input}`);
+  }
+  if (raw.startsWith("sh") || raw.endsWith(".sh") || raw.endsWith(".ss")) return `sh${stripped}`;
+  if (raw.startsWith("sz") || raw.endsWith(".sz")) return `sz${stripped}`;
+  if (raw.startsWith("bj") || raw.endsWith(".bj")) return `bj${stripped}`;
+  if (/^[65]|^900/.test(stripped)) return `sh${stripped}`;
+  if (/^[031]|^200/.test(stripped)) return `sz${stripped}`;
+  if (/^[84]|^92/.test(stripped)) return `bj${stripped}`;
+  throw new Error(`暂不支持该代码前缀：${stripped}`);
+}
+
+function buildMockMarketSnapshot(st: MockState): MarketSnapshot {
+  seedMockMarket(st);
+  const qMap = new Map((st.quotes || []).map((q) => [q.symbol, { ...q }]));
+  return {
+    watchlist: [...(st.watchlist || [])]
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.sort_order - b.sort_order)
+      .map((w) => ({ ...w })),
+    quotes: (st.watchlist || []).map((w) => qMap.get(w.symbol)).filter((q): q is StockQuote => Boolean(q)),
+    alerts: [...(st.priceAlerts || [])].map((a) => ({ ...a })),
+    alert_logs: [...(st.priceAlertLogs || [])].map((l) => ({ ...l })),
+    config: { ...(st.config.market || DEFAULT_MARKET_CONFIG) },
+    active_source: st.activeSource || "tencent",
+    last_refresh_at: st.lastMarketRefreshAt || null,
+    last_error: null,
+    is_trading_time: true,
+    source_health: [...(st.sourceHealth || [])].map((h) => ({ ...h })),
+  };
 }
 
 function createInitialMockState(): MockState {
@@ -737,8 +902,14 @@ export const api = {
     if (isTauriRuntime()) {
       return invoke<AppConfig>("get_config");
     }
-    const cfg = loadMock().config;
-    return { ...cfg, shortcuts: { ...cfg.shortcuts } };
+    const st = loadMock();
+    seedMockMarket(st);
+    const cfg = st.config;
+    return {
+      ...cfg,
+      shortcuts: { ...cfg.shortcuts },
+      market: { ...(cfg.market || DEFAULT_MARKET_CONFIG) },
+    };
   },
 
   async saveConfig(config: AppConfig): Promise<AppConfig> {
@@ -862,6 +1033,300 @@ export const api = {
     });
     saveMock(st);
     return count;
+  },
+
+  // ---- 自命不凡 (A-Share Market Watch & Price Alerts) ----
+  async getMarketSnapshot(): Promise<MarketSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<MarketSnapshot>("get_market_snapshot");
+    }
+    const st = loadMock();
+    return buildMockMarketSnapshot(st);
+  },
+
+  async refreshMarketQuotes(): Promise<MarketSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<MarketSnapshot>("refresh_market_quotes");
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    const now = new Date().toISOString();
+    const mode = st.config.market?.source_mode || "auto";
+    const usedSource = mode === "auto" ? "tencent" : mode;
+
+    const updatedQuotes = (st.quotes || []).map((q) => {
+      const drift = (Math.random() - 0.48) * q.prev_close * 0.008;
+      const nextPrice = Math.max(0.01, Number((q.price + drift).toFixed(2)));
+      const change = Number((nextPrice - q.prev_close).toFixed(2));
+      const changePct = Number(((change / q.prev_close) * 100).toFixed(2));
+      return {
+        ...q,
+        price: nextPrice,
+        high: Number(Math.max(q.high, nextPrice).toFixed(2)),
+        low: Number(Math.min(q.low, nextPrice).toFixed(2)),
+        change,
+        change_pct: changePct,
+        updated_at: now,
+        source: usedSource,
+      };
+    });
+    st.quotes = updatedQuotes;
+    st.activeSource = usedSource;
+    st.lastMarketRefreshAt = now;
+
+    // Evaluate enabled price alerts in preview mode
+    const qMap = new Map(updatedQuotes.map((q) => [q.symbol, q]));
+    st.priceAlerts = (st.priceAlerts || []).map((alert) => {
+      if (!alert.enabled) return alert;
+      const q = qMap.get(alert.symbol);
+      if (!q) return alert;
+      const met =
+        (alert.condition === "price_gte" && q.price >= alert.threshold) ||
+        (alert.condition === "price_lte" && q.price <= alert.threshold) ||
+        (alert.condition === "change_pct_gte" && q.change_pct >= Math.abs(alert.threshold)) ||
+        (alert.condition === "change_pct_lte" && q.change_pct <= -Math.abs(alert.threshold));
+      if (!met) return alert;
+
+      if (alert.last_triggered_at) {
+        if (alert.repeat_mode === "once") return alert;
+        if (
+          alert.repeat_mode === "daily" &&
+          alert.last_triggered_at.slice(0, 10) === now.slice(0, 10)
+        ) {
+          return alert;
+        }
+        if (alert.repeat_mode === "cooldown") {
+          const elapsed = (Date.now() - new Date(alert.last_triggered_at).getTime()) / 1000;
+          if (elapsed < Math.max(1, alert.cooldown_minutes) * 60) return alert;
+        }
+      }
+
+      st.priceAlertLogs = [
+        {
+          id: Date.now() + Math.floor(Math.random() * 1000),
+          alert_id: alert.id,
+          symbol: alert.symbol,
+          stock_name: alert.stock_name,
+          condition: alert.condition,
+          threshold: alert.threshold,
+          triggered_price: q.price,
+          triggered_change_pct: q.change_pct,
+          note: alert.note,
+          read: false,
+          triggered_at: now,
+        },
+        ...(st.priceAlertLogs || []),
+      ].slice(0, 40);
+
+      return {
+        ...alert,
+        last_triggered_at: now,
+        last_triggered_price: q.price,
+        enabled: alert.repeat_mode === "once" ? false : alert.enabled,
+      };
+    });
+
+    saveMock(st);
+    return buildMockMarketSnapshot(st);
+  },
+
+  async testMarketSources(): Promise<QuoteSourceHealth[]> {
+    if (isTauriRuntime()) {
+      return invoke<QuoteSourceHealth[]>("test_market_sources");
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    const now = new Date().toISOString();
+    st.sourceHealth = [
+      { id: "tencent", label: "腾讯财经", ok: true, latency_ms: 68 + Math.floor(Math.random() * 40), last_checked_at: now, last_error: null },
+      { id: "sina", label: "新浪财经", ok: true, latency_ms: 95 + Math.floor(Math.random() * 50), last_checked_at: now, last_error: null },
+      { id: "eastmoney", label: "东方财富", ok: true, latency_ms: 120 + Math.floor(Math.random() * 60), last_checked_at: now, last_error: null },
+    ];
+    saveMock(st);
+    return st.sourceHealth.map((h) => ({ ...h }));
+  },
+
+  async searchAShares(query: string): Promise<StockSearchResult[]> {
+    if (isTauriRuntime()) {
+      return invoke<StockSearchResult[]>("search_a_shares", { query });
+    }
+    const q = query.trim().toLowerCase();
+    if (!q) return MOCK_POPULAR_A_SHARES.slice(0, 6);
+    const hits = MOCK_POPULAR_A_SHARES.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.code.includes(q) ||
+        s.symbol.includes(q)
+    );
+    if (hits.length > 0) return hits.slice(0, 8);
+    try {
+      const sym = normalizeMockAShare(q);
+      const code = sym.slice(2);
+      const market = sym.startsWith("sh") ? "沪" : sym.startsWith("sz") ? "深" : "北";
+      return [{ symbol: sym, code, name: `A股 ${code}`, market }];
+    } catch {
+      return [];
+    }
+  },
+
+  async addWatchStock(symbol: string, name?: string): Promise<WatchStock> {
+    if (isTauriRuntime()) {
+      return invoke<WatchStock>("add_watch_stock", { symbol, name: name ?? null });
+    }
+    const sym = normalizeMockAShare(symbol);
+    const st = loadMock();
+    seedMockMarket(st);
+    const existing = (st.watchlist || []).find((w) => w.symbol === sym);
+    if (existing) return { ...existing };
+    const known = MOCK_POPULAR_A_SHARES.find((s) => s.symbol === sym);
+    const displayName = name?.trim() || known?.name || `A股 ${sym.slice(2)}`;
+    const now = new Date().toISOString();
+    const item: WatchStock = {
+      symbol: sym,
+      name: displayName,
+      pinned: false,
+      sort_order: (st.watchlist?.length || 0) + 1,
+      created_at: now,
+    };
+    st.watchlist = [...(st.watchlist || []), item];
+    const base = 18 + (parseInt(sym.slice(2), 10) % 120);
+    const pct = Number((((parseInt(sym.slice(5), 10) % 7) - 3) * 0.62).toFixed(2));
+    const price = Number((base * (1 + pct / 100)).toFixed(2));
+    st.quotes = [
+      ...(st.quotes || []),
+      {
+        symbol: sym,
+        name: displayName,
+        price,
+        prev_close: base,
+        open: Number((base * 1.002).toFixed(2)),
+        high: Number((Math.max(price, base) * 1.015).toFixed(2)),
+        low: Number((Math.min(price, base) * 0.985).toFixed(2)),
+        change: Number((price - base).toFixed(2)),
+        change_pct: pct,
+        volume: 86420,
+        turnover: 124500,
+        updated_at: now,
+        source: st.config.market?.source_mode === "auto" ? "tencent" : (st.config.market?.source_mode || "tencent"),
+      },
+    ];
+    saveMock(st);
+    return { ...item };
+  },
+
+  async removeWatchStock(symbol: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("remove_watch_stock", { symbol });
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    st.watchlist = (st.watchlist || []).filter((w) => w.symbol !== symbol);
+    st.quotes = (st.quotes || []).filter((q) => q.symbol !== symbol);
+    st.priceAlerts = (st.priceAlerts || []).filter((a) => a.symbol !== symbol);
+    saveMock(st);
+  },
+
+  async togglePinWatchStock(symbol: string): Promise<WatchStock> {
+    if (isTauriRuntime()) {
+      return invoke<WatchStock>("toggle_pin_watch_stock", { symbol });
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    const target = (st.watchlist || []).find((w) => w.symbol === symbol);
+    if (!target) throw new Error("未找到关注标的");
+    target.pinned = !target.pinned;
+    saveMock(st);
+    return { ...target };
+  },
+
+  async upsertPriceAlert(payload: PriceAlertPayload): Promise<PriceAlert> {
+    if (isTauriRuntime()) {
+      return invoke<PriceAlert>("upsert_price_alert", { payload });
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    const now = new Date().toISOString();
+    const id = payload.id || `alert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const existing = (st.priceAlerts || []).find((a) => a.id === id);
+    const saved: PriceAlert = {
+      id,
+      symbol: payload.symbol,
+      stock_name: payload.stock_name,
+      condition: payload.condition,
+      threshold:
+        payload.condition.startsWith("change_pct")
+          ? Math.abs(payload.threshold)
+          : payload.threshold,
+      repeat_mode: payload.repeat_mode,
+      cooldown_minutes: Math.max(1, payload.cooldown_minutes),
+      note: payload.note.trim(),
+      write_to_note: payload.write_to_note,
+      enabled: payload.enabled,
+      last_triggered_at: existing?.last_triggered_at ?? null,
+      last_triggered_price: existing?.last_triggered_price ?? null,
+      created_at: existing?.created_at ?? now,
+    };
+    const idx = (st.priceAlerts || []).findIndex((a) => a.id === id);
+    if (idx >= 0) st.priceAlerts![idx] = saved;
+    else st.priceAlerts = [saved, ...(st.priceAlerts || [])];
+    saveMock(st);
+    return { ...saved };
+  },
+
+  async deletePriceAlert(id: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("delete_price_alert", { id });
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    st.priceAlerts = (st.priceAlerts || []).filter((a) => a.id !== id);
+    saveMock(st);
+  },
+
+  async resetPriceAlert(id: string): Promise<PriceAlert> {
+    if (isTauriRuntime()) {
+      return invoke<PriceAlert>("reset_price_alert", { id });
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    const target = (st.priceAlerts || []).find((a) => a.id === id);
+    if (!target) throw new Error("未找到提醒规则");
+    target.enabled = true;
+    target.last_triggered_at = null;
+    target.last_triggered_price = null;
+    saveMock(st);
+    return { ...target };
+  },
+
+  async markMarketAlertsRead(): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("mark_market_alerts_read");
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    st.priceAlertLogs = (st.priceAlertLogs || []).map((l) => ({ ...l, read: true }));
+    saveMock(st);
+  },
+
+  async clearMarketAlertLogs(): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("clear_market_alert_logs");
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    st.priceAlertLogs = [];
+    saveMock(st);
+  },
+
+  async createStockNote(symbol: string, name: string, summary: string): Promise<Note> {
+    if (isTauriRuntime()) {
+      return invoke<Note>("create_stock_note", { symbol, name, summary });
+    }
+    const created = await this.createNote({
+      title: `${name} (${symbol.toUpperCase()}) 盯盘笔记`,
+      content: summary,
+    });
+    return this.updateNote({ id: created.id, tags: ["盯盘", "A股"] });
   },
 
   async closeCurrentWindow(): Promise<void> {

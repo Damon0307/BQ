@@ -1,6 +1,7 @@
 use crate::models::{
-    AppConfig, BackupInfo, ClipboardItem, Note, NoteRevision, NoteUpdatePayload, Reminder,
-    ScreenCaptureResult, SkinId, TodoItem,
+    AppConfig, BackupInfo, ClipboardItem, MarketSnapshot, Note, NoteRevision, NoteUpdatePayload,
+    PriceAlert, PriceAlertPayload, QuoteSourceHealth, Reminder, ScreenCaptureResult, SkinId,
+    StockSearchResult, TodoItem, WatchStock,
 };
 use crate::portable::set_windows_autostart;
 use crate::win32::set_click_through;
@@ -797,6 +798,240 @@ pub async fn apply_font_size_to_all_notes(
     .await
 }
 
+// ---- 自命不凡 (A-Share Market Watch & Price Alerts) ----
+
+#[tauri::command]
+pub async fn get_market_snapshot(app: AppHandle) -> Result<MarketSnapshot, String> {
+    run_blocking(move || crate::market::build_market_snapshot(&app)).await
+}
+
+#[tauri::command]
+pub async fn refresh_market_quotes(app: AppHandle) -> Result<MarketSnapshot, String> {
+    crate::market::refresh_market_now(&app).await
+}
+
+#[tauri::command]
+pub async fn test_market_sources(app: AppHandle) -> Result<Vec<QuoteSourceHealth>, String> {
+    let (client, runtime) = {
+        let state = app.state::<AppState>();
+        (
+            state.http_client.clone(),
+            std::sync::Arc::clone(&state.market_runtime),
+        )
+    };
+    let health = crate::market::probe_all_sources(&client, &runtime).await;
+    if let Ok(snap) = crate::market::build_market_snapshot(&app) {
+        let _ = app.emit("bq://market-updated", &snap);
+    }
+    Ok(health)
+}
+
+#[tauri::command]
+pub async fn search_a_shares(
+    app: AppHandle,
+    query: String,
+) -> Result<Vec<StockSearchResult>, String> {
+    let client = {
+        let state = app.state::<AppState>();
+        state.http_client.clone()
+    };
+    crate::market::search_a_shares(&client, &query).await
+}
+
+#[tauri::command]
+pub async fn add_watch_stock(
+    app: AppHandle,
+    symbol: String,
+    name: Option<String>,
+) -> Result<WatchStock, String> {
+    let normalized = crate::market::normalize_a_share_symbol(&symbol)?;
+    let app_for_add = app.clone();
+    let sym_for_add = normalized.clone();
+    let stock = run_blocking(move || {
+        let state = app_for_add.state::<AppState>();
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.add_watch_stock(&sym_for_add, name.as_deref().unwrap_or(&sym_for_add))
+    })
+    .await?;
+
+    // Best-effort immediate quote fetch so the newly added row populates right away
+    let _ = crate::market::refresh_market_now(&app).await;
+    let updated_stock = run_blocking({
+        let app_c = app.clone();
+        let sym_c = normalized;
+        move || {
+            let state = app_c.state::<AppState>();
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            Ok(guard
+                .list_watchlist()?
+                .into_iter()
+                .find(|s| s.symbol == sym_c)
+                .unwrap_or(stock))
+        }
+    })
+    .await?;
+    Ok(updated_stock)
+}
+
+#[tauri::command]
+pub async fn remove_watch_stock(app: AppHandle, symbol: String) -> Result<(), String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        {
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.remove_watch_stock(&symbol)?;
+        }
+        if let Ok(mut rt) = state.market_runtime.lock() {
+            rt.quotes.remove(&symbol);
+        }
+        if let Ok(snap) = crate::market::build_market_snapshot(&app) {
+            let _ = app.emit("bq://market-updated", &snap);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn toggle_pin_watch_stock(app: AppHandle, symbol: String) -> Result<WatchStock, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let updated = {
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.toggle_pin_watch_stock(&symbol)?
+        };
+        if let Ok(snap) = crate::market::build_market_snapshot(&app) {
+            let _ = app.emit("bq://market-updated", &snap);
+        }
+        Ok(updated)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn upsert_price_alert(
+    app: AppHandle,
+    payload: PriceAlertPayload,
+) -> Result<PriceAlert, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let saved = {
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.upsert_price_alert(payload)?
+        };
+        if let Ok(snap) = crate::market::build_market_snapshot(&app) {
+            let _ = app.emit("bq://market-updated", &snap);
+        }
+        Ok(saved)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_price_alert(app: AppHandle, id: String) -> Result<(), String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        {
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.delete_price_alert(&id)?;
+        }
+        if let Ok(snap) = crate::market::build_market_snapshot(&app) {
+            let _ = app.emit("bq://market-updated", &snap);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn reset_price_alert(app: AppHandle, id: String) -> Result<PriceAlert, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let reset = {
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.reset_price_alert(&id)?
+        };
+        if let Ok(snap) = crate::market::build_market_snapshot(&app) {
+            let _ = app.emit("bq://market-updated", &snap);
+        }
+        Ok(reset)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn mark_market_alerts_read(app: AppHandle) -> Result<(), String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        {
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.mark_all_market_alerts_read()?;
+        }
+        if let Ok(snap) = crate::market::build_market_snapshot(&app) {
+            let _ = app.emit("bq://market-updated", &snap);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn clear_market_alert_logs(app: AppHandle) -> Result<(), String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        {
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.clear_market_alert_logs()?;
+        }
+        if let Ok(snap) = crate::market::build_market_snapshot(&app) {
+            let _ = app.emit("bq://market-updated", &snap);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn create_stock_note(
+    app: AppHandle,
+    symbol: String,
+    name: String,
+    summary: String,
+) -> Result<Note, String> {
+    run_blocking(move || {
+        let note = {
+            let state = app.state::<AppState>();
+            let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
+            let title = format!("{name} ({}) 盯盘笔记", symbol.to_ascii_uppercase());
+            let created = guard.create_note(None, Some(title), Some(summary))?;
+            guard.update_note(NoteUpdatePayload {
+                id: created.id,
+                title: None,
+                content: None,
+                skin: None,
+                paper_color: None,
+                celadon_watermark: None,
+                ink_variant: None,
+                ink_watermark: None,
+                workspace: None,
+                tags: Some(vec!["盯盘".into(), "A股".into()]),
+                pinned: None,
+                collapsed: None,
+                click_through: None,
+                edge_dock: None,
+                opacity: None,
+                font_size: None,
+                bounds: None,
+                archived: None,
+            })?
+        };
+        open_or_focus_note_window(&app, &note)?;
+        let _ = app.emit("bq://notes-changed", ());
+        Ok(note)
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -815,6 +1050,6 @@ mod tests {
                 );
             }
         }
-        assert_eq!(count, 52, "Expected 52 Tauri commands, found {count}");
+        assert_eq!(count, 65, "Expected 65 Tauri commands, found {count}");
     }
 }

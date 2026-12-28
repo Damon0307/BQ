@@ -257,6 +257,8 @@ pub struct AppConfig {
     pub custom_fonts: Vec<CustomFontInfo>,
     #[serde(default)]
     pub welcome_unpinned_v1: bool,
+    #[serde(default)]
+    pub market: MarketConfig,
 }
 
 impl Default for AppConfig {
@@ -284,8 +286,151 @@ impl Default for AppConfig {
             portable_dir: String::new(),
             custom_fonts: Vec::new(),
             welcome_unpinned_v1: false,
+            market: MarketConfig::default(),
         }
     }
+}
+
+fn default_market_source_mode() -> String {
+    "auto".into()
+}
+fn default_market_refresh_secs() -> u64 {
+    10
+}
+fn default_market_color_scheme() -> String {
+    "soft-cn".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MarketConfig {
+    /// auto | tencent | sina | eastmoney
+    #[serde(default = "default_market_source_mode")]
+    pub source_mode: String,
+    /// 0 (manual only) | 5 | 10 | 30 | 60
+    #[serde(default = "default_market_refresh_secs")]
+    pub refresh_interval_secs: u64,
+    #[serde(default = "default_true")]
+    pub trading_hours_only: bool,
+    /// soft-cn | mono | soft-us
+    #[serde(default = "default_market_color_scheme")]
+    pub color_scheme: String,
+}
+
+impl Default for MarketConfig {
+    fn default() -> Self {
+        Self {
+            source_mode: default_market_source_mode(),
+            refresh_interval_secs: default_market_refresh_secs(),
+            trading_hours_only: true,
+            color_scheme: default_market_color_scheme(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WatchStock {
+    pub symbol: String,
+    pub name: String,
+    pub pinned: bool,
+    pub sort_order: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StockQuote {
+    pub symbol: String,
+    pub name: String,
+    pub price: f64,
+    pub prev_close: f64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub change: f64,
+    pub change_pct: f64,
+    pub volume: f64,
+    pub turnover: f64,
+    pub updated_at: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuoteSourceHealth {
+    pub id: String,
+    pub label: String,
+    pub ok: bool,
+    pub latency_ms: Option<u64>,
+    pub last_checked_at: Option<String>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PriceAlert {
+    pub id: String,
+    pub symbol: String,
+    pub stock_name: String,
+    /// price_gte | price_lte | change_pct_gte | change_pct_lte
+    pub condition: String,
+    pub threshold: f64,
+    /// once | daily | cooldown
+    pub repeat_mode: String,
+    pub cooldown_minutes: u32,
+    pub note: String,
+    pub write_to_note: bool,
+    pub enabled: bool,
+    pub last_triggered_at: Option<String>,
+    pub last_triggered_price: Option<f64>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PriceAlertPayload {
+    pub id: Option<String>,
+    pub symbol: String,
+    pub stock_name: String,
+    pub condition: String,
+    pub threshold: f64,
+    pub repeat_mode: String,
+    pub cooldown_minutes: u32,
+    pub note: String,
+    pub write_to_note: bool,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PriceAlertLog {
+    pub id: i64,
+    pub alert_id: String,
+    pub symbol: String,
+    pub stock_name: String,
+    pub condition: String,
+    pub threshold: f64,
+    pub triggered_price: f64,
+    pub triggered_change_pct: f64,
+    pub note: String,
+    pub read: bool,
+    pub triggered_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StockSearchResult {
+    pub symbol: String,
+    pub code: String,
+    pub name: String,
+    pub market: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarketSnapshot {
+    pub watchlist: Vec<WatchStock>,
+    pub quotes: Vec<StockQuote>,
+    pub alerts: Vec<PriceAlert>,
+    pub alert_logs: Vec<PriceAlertLog>,
+    pub config: MarketConfig,
+    pub active_source: Option<String>,
+    pub last_refresh_at: Option<String>,
+    pub last_error: Option<String>,
+    pub is_trading_time: bool,
+    pub source_health: Vec<QuoteSourceHealth>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

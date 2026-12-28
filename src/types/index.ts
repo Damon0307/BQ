@@ -145,6 +145,119 @@ export interface AppConfig {
   portable_dir: string;
   custom_fonts: CustomFontInfo[];
   welcome_unpinned_v1?: boolean;
+  market?: MarketConfig;
+}
+
+export type MarketSourceMode = "auto" | "tencent" | "sina" | "eastmoney";
+export type MarketColorScheme = "soft-cn" | "mono" | "soft-us";
+export type PriceAlertCondition =
+  | "price_gte"
+  | "price_lte"
+  | "change_pct_gte"
+  | "change_pct_lte";
+export type PriceAlertRepeatMode = "once" | "daily" | "cooldown";
+
+export interface MarketConfig {
+  source_mode: MarketSourceMode | string;
+  refresh_interval_secs: number;
+  trading_hours_only: boolean;
+  color_scheme: MarketColorScheme | string;
+}
+
+export interface WatchStock {
+  symbol: string;
+  name: string;
+  pinned: boolean;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface StockQuote {
+  symbol: string;
+  name: string;
+  price: number;
+  prev_close: number;
+  open: number;
+  high: number;
+  low: number;
+  change: number;
+  change_pct: number;
+  volume: number;
+  turnover: number;
+  updated_at: string;
+  source: string;
+}
+
+export interface QuoteSourceHealth {
+  id: string;
+  label: string;
+  ok: boolean;
+  latency_ms?: number | null;
+  last_checked_at?: string | null;
+  last_error?: string | null;
+}
+
+export interface PriceAlert {
+  id: string;
+  symbol: string;
+  stock_name: string;
+  condition: PriceAlertCondition | string;
+  threshold: number;
+  repeat_mode: PriceAlertRepeatMode | string;
+  cooldown_minutes: number;
+  note: string;
+  write_to_note: boolean;
+  enabled: boolean;
+  last_triggered_at?: string | null;
+  last_triggered_price?: number | null;
+  created_at: string;
+}
+
+export interface PriceAlertPayload {
+  id?: string;
+  symbol: string;
+  stock_name: string;
+  condition: PriceAlertCondition | string;
+  threshold: number;
+  repeat_mode: PriceAlertRepeatMode | string;
+  cooldown_minutes: number;
+  note: string;
+  write_to_note: boolean;
+  enabled: boolean;
+}
+
+export interface PriceAlertLog {
+  id: number;
+  alert_id: string;
+  symbol: string;
+  stock_name: string;
+  condition: PriceAlertCondition | string;
+  threshold: number;
+  triggered_price: number;
+  triggered_change_pct: number;
+  note: string;
+  read: boolean;
+  triggered_at: string;
+}
+
+export interface StockSearchResult {
+  symbol: string;
+  code: string;
+  name: string;
+  market: string;
+}
+
+export interface MarketSnapshot {
+  watchlist: WatchStock[];
+  quotes: StockQuote[];
+  alerts: PriceAlert[];
+  alert_logs: PriceAlertLog[];
+  config: MarketConfig;
+  active_source?: string | null;
+  last_refresh_at?: string | null;
+  last_error?: string | null;
+  is_trading_time: boolean;
+  source_health: QuoteSourceHealth[];
 }
 
 export interface BackupInfo {

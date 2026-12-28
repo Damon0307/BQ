@@ -6,6 +6,7 @@ import {
   Camera,
   CheckSquare,
   Clipboard,
+  Compass,
   Download,
   ExternalLink,
   EyeOff,
@@ -38,7 +39,10 @@ import {
   AppConfig,
   BackupInfo,
   ClipboardItem,
+  MarketConfig,
+  MarketSnapshot,
   Note,
+  PriceAlertLog,
   Reminder,
   ShortcutConfig,
   SkinId,
@@ -51,6 +55,7 @@ import {
   TibetSnowDecorations,
   VermilionSeal,
 } from "./InkDecorations";
+import { MarketWatchView } from "./MarketWatchView";
 import { SkinPicker } from "./SkinPicker";
 import { TodoAggregateView } from "./TodoAggregateView";
 
@@ -60,6 +65,7 @@ type HubTab =
   | "todos"
   | "clipboard"
   | "reminders"
+  | "market"
   | "trash"
   | "settings";
 
@@ -127,6 +133,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const [clipboard, setClipboard] = useState<ClipboardItem[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
+  const [marketSnapshot, setMarketSnapshot] = useState<MarketSnapshot | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [query, setQuery] = useState("");
   const [skinFilter, setSkinFilter] = useState<SkinId | "all">("all");
@@ -197,7 +204,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
   const refreshAll = useCallback(async () => {
     try {
-      const [allWithDeleted, todoList, clipList, remList, backupList, cfg] =
+      const [allWithDeleted, todoList, clipList, remList, backupList, cfg, marketSnap] =
         await Promise.all([
           api.listNotes(true),
           api.listTodos(),
@@ -205,6 +212,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           api.listReminders(),
           api.listBackups(),
           api.getConfig(),
+          api.getMarketSnapshot(),
         ]);
       setNotes(allWithDeleted.filter((n) => !n.deleted));
       setTrashNotes(allWithDeleted.filter((n) => n.deleted));
@@ -213,6 +221,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       setReminders(remList);
       setBackups(backupList);
       setConfig(cfg);
+      setMarketSnapshot(marketSnap);
     } catch (err) {
       console.error("Failed to refresh hub data:", err);
     }
@@ -251,6 +260,16 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           })
           .catch(() => {});
       }),
+      listen<MarketSnapshot>("bq://market-updated", (ev) => {
+        if (!cancelled) setMarketSnapshot(ev.payload);
+      }),
+      listen<PriceAlertLog>("bq://market-alert-fired", (ev) => {
+        if (!cancelled) {
+          showToast(
+            `自命不凡 · ${ev.payload.stock_name} 触价 ${ev.payload.triggered_price.toFixed(2)}`
+          );
+        }
+      }),
       listen("bq://focus-search", () => {
         setTab("notes");
         requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -270,7 +289,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       }
       unsubs.forEach((u) => u());
     };
-  }, [refreshAll]);
+  }, [refreshAll, showToast]);
 
   const [searchResults, setSearchResults] = useState<Note[] | null>(null);
   useEffect(() => {
@@ -479,7 +498,20 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     }
   };
 
+  const handleUpdateMarketConfig = async (nextMarket: MarketConfig) => {
+    if (!config) return;
+    try {
+      const saved = await api.saveConfig({ ...config, market: nextMarket });
+      setConfig(saved);
+      const snap = await api.getMarketSnapshot();
+      setMarketSnapshot(snap);
+    } catch {
+      showToast("保存盯盘设置失败");
+    }
+  };
+
   const pendingTodoCount = todos.filter((t) => !t.checked).length;
+  const unreadMarketAlerts = (marketSnapshot?.alert_logs ?? []).filter((l) => !l.read).length;
 
   return (
     <div
@@ -512,7 +544,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         onMouseDown={(e) => void startWindowDragSafely(e)}
       >
         <div className="flex items-center gap-3">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.6" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.7" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -538,7 +570,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.6 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.7 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -747,6 +779,12 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 label: "定时提醒",
                 icon: Bell,
                 badge: reminders.filter((r) => r.enabled).length,
+              },
+              {
+                id: "market" as HubTab,
+                label: "自命不凡",
+                icon: Compass,
+                badge: unreadMarketAlerts,
               },
               {
                 id: "trash" as HubTab,
@@ -1174,6 +1212,20 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {tab === "market" && (
+            <MarketWatchView
+              snapshot={marketSnapshot}
+              isDarkTheme={activeSkin === "midnight-dark"}
+              onSnapshotChange={setMarketSnapshot}
+              onUpdateMarketConfig={handleUpdateMarketConfig}
+              onCreatedNote={(note) => {
+                void refreshAll();
+                onOpenNoteInPreview?.(note);
+              }}
+              onToast={showToast}
+            />
           )}
 
           {tab === "trash" && (
