@@ -90,6 +90,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const [dockPeeking, setDockPeeking] = useState(false);
 
   const saveTimerRef = useRef<number | null>(null);
+  const draft = useRef<{title:string; content:string} | null>(null);
+  const saving = useRef<Promise<void> | null>(null);
   const isCeladon = note.skin === "classic-paper";
   const isTibetSnow = note.skin === "tibet-snow";
   const pinSealText = (sealChar || "钉").trim().slice(0, 1) || "钉";
@@ -99,6 +101,9 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     showSkinPicker || showReminder || showRevisions || lockModal !== null || showTagInput;
 
   useEffect(() => {
+    if (note.locked && !note.is_unlocked) {
+      setShowRevisions(false);
+    } else if (draft.current) return;
     setTitle(note.title);
     setContent(note.content);
   }, [note.id, note.title, note.content, note.is_unlocked]);
@@ -130,12 +135,42 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     onUpdated(updated);
   };
 
-  const scheduleContentSave = (nextTitle: string, nextContent: string) => {
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      void commitUpdate({ title: nextTitle, content: nextContent });
-    }, 420);
+  const flush = async (): Promise<boolean> => {
+    try {
+      while (draft.current || saving.current) {
+        if (saving.current) { await saving.current; continue; }
+        const patch = draft.current!;
+        saving.current = commitUpdate(patch).then(() => {
+          if (draft.current === patch) draft.current = null;
+        }).finally(() => { saving.current = null; });
+        await saving.current;
+      }
+      return true;
+    } catch {
+      setExportedHint("保存失败，已保留草稿，请检查目录权限");
+      return false;
+    }
   };
+  const scheduleContentSave = (nextTitle: string, nextContent: string) => {
+    draft.current = {title:nextTitle,content:nextContent};
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => void flush(), 420);
+  };
+
+  useEffect(() => {
+    const save = () => { void flush(); };
+    window.addEventListener("blur",save);
+    const off = isStandaloneWindow && isTauriRuntime()
+      ? getCurrentWindow().onCloseRequested(async event => {
+          if ((draft.current || saving.current) && !(await flush())) event.preventDefault();
+        }) : null;
+    return () => {
+      window.removeEventListener("blur",save);
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      void off?.then(fn=>fn());
+      void flush();
+    };
+  },[note.id,isStandaloneWindow]);
 
   const handleWheelOpacity = (e: React.WheelEvent) => {
     if (!e.ctrlKey) return;
@@ -210,7 +245,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     const sorted = sortCompletedTodosToBottom(content);
     if (sorted !== content) {
       setContent(sorted);
-      await commitUpdate({ content: sorted });
+      scheduleContentSave(title,sorted);
+      await flush();
     }
   };
 
@@ -241,6 +277,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   };
 
   const handleClose = async () => {
+    if (!(await flush())) return;
     if (isStandaloneWindow && isTauriRuntime()) {
       await getCurrentWindow().close();
     } else {
@@ -249,6 +286,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   };
 
   const handleDelete = async () => {
+    if (!(await flush())) return;
     await api.softDeleteNote(note.id);
     onDeleted(note.id);
   };
@@ -748,7 +786,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
               <button
                 type="button"
-                onClick={() => setShowRevisions(true)}
+                onClick={async () => { if (await flush()) setShowRevisions(true); }}
                 title="历史版本回溯"
                 className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
               >
@@ -757,7 +795,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  if (!(await flush())) return;
                   if (!note.locked) {
                     setLockModal("set-lock");
                   } else if (note.is_unlocked) {

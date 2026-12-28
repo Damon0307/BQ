@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { sendNotification } from "@tauri-apps/plugin-notification";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../lib/api";
-import { alertFor, indexes, normalize, parseQuotes, polling, Quote, Watch } from "../lib/market";
+import { alertFor, indexes, normalize, ageMs, fetchMarket, newAlerts, polling, Quote, Watch } from "../lib/market";
 
 const card = "rounded-xl border border-[var(--bq-border)] bg-[var(--bq-surface)] p-3";
 const btn = "cursor-pointer rounded-lg px-3 py-2 bg-[var(--bq-accent-soft)] text-[var(--bq-accent)] disabled:opacity-50";
@@ -16,17 +18,19 @@ function Price({ q }: { q?: Quote }) {
       style={{color: q.pct > 0 ? "#dc5252" : q.pct < 0 ? "#15956c" : undefined}}>
       <strong className="text-lg">{q.price.toFixed(2)}</strong>{change(q)}
     </div>
-    <div className="opacity-65">{stamp(q)}</div>
+    <div className="opacity-65">{stamp(q)} · {q.source}{polling() && ageMs(q)>20000 ? " · 已延迟" : ""}</div>
   </>;
 }
 
 type Props = {
+  active: boolean;
+  popup: (message: string) => void;
   items: Watch[];
   save: (list: Watch[]) => Promise<void>;
   write: (title: string, content: string) => Promise<void>;
 };
 
-export function MarketPanel({ items, save, write }: Props) {
+export function MarketPanel({ items, save, write, active, popup }: Props) {
   const [quotes, setQuotes] = useState<Record<string, Quote>>({});
   const [code, setCode] = useState("");
   const [upper, setUpper] = useState("");
@@ -37,47 +41,64 @@ export function MarketPanel({ items, save, write }: Props) {
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
   const [now, setNow] = useState(Date.now);
-  const key = [...indexes, ...items.map(i => i.symbol)].join(",");
+  const seen = useRef(new Map<string,string>());
+  const latest = useRef(popup);
+  latest.current = popup;
+  const key = JSON.stringify(items);
   useEffect(() => {
     if (!isTauriRuntime()) {
       setStatus("请在 BQ 桌面端打开行情");
       return;
     }
-    const symbols = key.split(",");
+    const list: Watch[] = JSON.parse(key);
+    for (const s of seen.current.keys()) {
+      if (!list.some(i => i.symbol === s && (i.upper || i.lower))) seen.current.delete(s);
+    }
     let disposed = false, pending = false;
-    async function refresh() {
-      if (disposed || pending || document.hidden) return;
+    async function refresh(manual = false) {
+      if (disposed || pending) return;
+      const visible = active && !document.hidden;
+      if (visible) setNow(Date.now());
+      if (!(manual && visible) && !polling()) return;
+      const symbols = visible ? [...indexes,...list.map(i=>i.symbol)] :
+        list.filter(i=>i.upper || i.lower).map(i=>i.symbol);
+      if (!symbols.length) return;
       pending = true;
-      setLoading(true);
+      if (visible) setLoading(true);
       try {
-        const raw = await invoke<string>("market_quotes", { symbols });
+        const next = await fetchMarket(symbols,(symbols,sina) =>
+          invoke<string>("market_quotes", {symbols,sina}));
         if (disposed) return;
-        const next = parseQuotes(raw, symbols);
-        setQuotes(next);
-        setStatus(Object.keys(next).length === symbols.length ? "" : "部分行情缺失，请核对代码或稍后重试");
-      } catch {
-        if (!disposed) {
-          setQuotes({});
-          setStatus("行情获取失败，请检查网络后刷新");
+        const messages = newAlerts(list,next,seen.current);
+        if (messages.length) {
+          const body = messages.join(" · ");
+          latest.current(body);
+          try { sendNotification({title:"BQ 到价提醒", body}); } catch { /* Hub toast remains available */ }
+        }
+        if (visible) {
+          setQuotes(next);
+          const count = Object.keys(next).length;
+          const delayed = polling() && Object.values(next).some(q=>ageMs(q)>20000);
+          setStatus(!count ? "双源均无有效报价，请检查网络或稍后重试" :
+            count < symbols.length ? "部分行情缺失，缺失项暂停提醒" :
+            delayed ? "部分报价延迟，延迟项暂停提醒" : "");
         }
       } finally {
         pending = false;
         if (!disposed) { setLoading(false); setNow(Date.now()); }
       }
     }
-    const initial = window.setTimeout(refresh, 0);
-    const timer = window.setInterval(() => {
-      setNow(Date.now());
-      if (polling()) void refresh();
-    }, 15000);
-    document.addEventListener("visibilitychange", refresh);
+    const show = () => { if (!document.hidden) void refresh(true); };
+    const first = window.setTimeout(() => void refresh(true),0);
+    const off = listen("bq://market-tick", () => void refresh());
+    document.addEventListener("visibilitychange", show);
     return () => {
       disposed = true;
-      window.clearTimeout(initial);
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
+      window.clearTimeout(first);
+      void off.then(fn=>fn());
+      document.removeEventListener("visibilitychange",show);
     };
-  }, [key, tick]);
+  }, [key, tick, active]);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -104,7 +125,7 @@ export function MarketPanel({ items, save, write }: Props) {
   return <section className="space-y-4 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-base font-semibold">A 股盯盘</h2>
-      <span className="ml-auto opacity-70">{polling(now) ? "每 15 秒刷新" : "当前时段暂停轮询"} · 北京时间</span>
+      <span className="ml-auto opacity-70">{polling(now) ? "约 5 秒刷新" : "当前时段暂停轮询"} · 北京时间</span>
       <button className={btn} disabled={loading} onClick={() => setTick(t => t + 1)}>{loading ? "更新中…" : "刷新"}</button>
     </div>
     <div className="grid grid-cols-3 gap-2">
@@ -154,6 +175,6 @@ export function MarketPanel({ items, save, write }: Props) {
         </div>
       </div>;
     })}
-    <p className="leading-5 opacity-70">腾讯行情 · 仅向行情服务发送指数和自选代码。工作日 09:15–11:31、13:00–15:01 轮询，未排除节假日。报价可能延迟，请核对时间。仅本页显示到价提示，超过 90 秒的报价不触发。</p>
+    <p className="leading-5 opacity-70">腾讯行情 · 缺失或延迟时尝试新浪。仅发送查询代码。工作日 09:15–11:31、13:00–15:01 轮询，未排除节假日。报价可能延迟，请核对时间。设置提醒价后，切换页面或隐藏主窗仍会监测该股票。超过 20 秒的报价不触发。Windows 通知受系统设置影响。</p>
   </section>;
 }

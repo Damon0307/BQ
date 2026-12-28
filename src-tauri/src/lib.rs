@@ -184,7 +184,10 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "backup" => {
                     if let Ok(guard) = state.storage.lock() {
-                        let _ = guard.create_backup_zip();
+                        if let Err(e) = guard.create_backup_zip() {
+                            use tauri_plugin_notification::NotificationExt;
+                            let _ = app_handle.notification().builder().title("BQ 备份失败").body(e).show();
+                        }
                     }
                 }
                 "quit" => {
@@ -244,6 +247,7 @@ pub fn run() {
             register_shortcuts(&handle, &state);
 
             // Spawn background services: .md watcher, reminder + auto-relock ticker, clipboard monitor
+            market::start_clock(handle.clone());
             watcher::spawn_notes_watcher(handle.clone(), Arc::clone(&storage_arc), notes_dir);
             reminder::spawn_reminder_scheduler(handle.clone(), Arc::clone(&storage_arc));
             clipboard::spawn_clipboard_monitor(handle.clone(), Arc::clone(&storage_arc));

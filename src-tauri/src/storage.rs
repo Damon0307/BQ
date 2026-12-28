@@ -87,6 +87,9 @@ impl StorageEngine {
                 PRIMARY KEY (note_id, line_number)
             );
 
+            CREATE TABLE IF NOT EXISTS sealed_history (
+                note_id TEXT PRIMARY KEY, payload TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS note_revisions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 note_id TEXT NOT NULL,
@@ -209,7 +212,8 @@ impl StorageEngine {
     pub fn save_config(&self, cfg: &AppConfig) -> Result<AppConfig, String> {
         let json =
             serde_json::to_string_pretty(cfg).map_err(|e| format!("Config serialize error: {e}"))?;
-        fs::write(&self.paths.config_path, json)
+        let tmp = self.paths.config_path.with_extension("json.tmp");
+        fs::write(&tmp, json).and_then(|_| fs::rename(&tmp, &self.paths.config_path))
             .map_err(|e| format!("Failed to write config.json: {e}"))?;
         Ok(self.load_config())
     }
@@ -622,6 +626,8 @@ impl StorageEngine {
         self.conn
             .execute("DELETE FROM note_revisions WHERE note_id = ?1", params![id])
             .map_err(|e| e.to_string())?;
+        self.conn.execute("DELETE FROM sealed_history WHERE note_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
         self.conn
             .execute("DELETE FROM reminders WHERE note_id = ?1", params![id])
             .map_err(|e| e.to_string())?;
@@ -748,7 +754,47 @@ impl StorageEngine {
         })
     }
 
+    fn read_history(&self, id: &str, pass: &str) -> Result<Vec<NoteRevision>, String> {
+        let sealed: Option<String> = self.conn.query_row(
+            "SELECT payload FROM sealed_history WHERE note_id=?1", [id], |r| r.get(0)
+        ).optional().map_err(|e| e.to_string())?;
+        match sealed {
+            None => self.plain_history(id),
+            Some(data) => serde_json::from_str(&decrypt_content(&data, pass)?).map_err(|e| e.to_string()),
+        }
+    }
+
+    // Keep the whole history in one envelope so Argon2 runs once per archive.
+    fn seal_history(&self, id: &str, pass: &str) -> Result<(), String> {
+        let rows = self.plain_history(id)?;
+        if rows.is_empty() { return Ok(()); }
+        let payload = encrypt_content(&serde_json::to_string(&rows).map_err(|e| e.to_string())?, pass)?;
+        self.conn.execute("INSERT INTO sealed_history(note_id,payload) VALUES(?1,?2)",
+            params![id,payload]).map_err(|e|e.to_string())?;
+        self.conn.execute("DELETE FROM note_revisions WHERE note_id=?1",[id]).map_err(|e|e.to_string())?;
+        Ok(())
+    }
+
+    fn atomic_history<T>(&mut self, f: impl FnOnce(&mut Self)->Result<T,String>) -> Result<T,String> {
+        self.conn.execute_batch("SAVEPOINT history_change").map_err(|e|e.to_string())?;
+        let result = f(self).and_then(|v| self.conn.execute_batch("RELEASE history_change")
+            .map(|_|v).map_err(|e|e.to_string()));
+        if result.is_err() {
+            let _ = self.conn.execute_batch("ROLLBACK TO history_change; RELEASE history_change");
+        }
+        result
+    }
+
     pub fn list_revisions(&self, note_id: &str) -> Result<Vec<NoteRevision>, String> {
+        let note = self.get_raw_note(note_id)?.ok_or("便签不存在")?;
+        if note.locked {
+            let password = self.unlocked_passwords.get(note_id).ok_or("请先解锁便签")?;
+            return self.read_history(note_id, password);
+        }
+        self.plain_history(note_id)
+    }
+
+    fn plain_history(&self, note_id: &str) -> Result<Vec<NoteRevision>, String> {
         let mut stmt = self
             .conn
             .prepare(
@@ -766,27 +812,12 @@ impl StorageEngine {
                 })
             })
             .map_err(|e| e.to_string())?;
-        Ok(rows.flatten().collect())
+        rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
     }
 
     pub fn restore_revision(&mut self, note_id: &str, revision_id: i64) -> Result<Note, String> {
-        let rev: NoteRevision = self
-            .conn
-            .query_row(
-                "SELECT id, note_id, title, content, created_at FROM note_revisions WHERE id = ?1 AND note_id = ?2",
-                params![revision_id, note_id],
-                |row| {
-                    Ok(NoteRevision {
-                        id: row.get(0)?,
-                        note_id: row.get(1)?,
-                        title: row.get(2)?,
-                        content: row.get(3)?,
-                        created_at: row.get(4)?,
-                    })
-                },
-            )
-            .map_err(|_| "未找到指定的历史版本".to_string())?;
-
+        let rev = self.list_revisions(note_id)?.into_iter()
+            .find(|r| r.id == revision_id && r.note_id == note_id).ok_or("未找到指定的历史版本")?;
         self.update_note(NoteUpdatePayload {
             id: note_id.to_string(),
             title: Some(rev.title),
@@ -818,7 +849,10 @@ impl StorageEngine {
             note.content = encrypt_content(&note.content, password)?;
             note.locked = true;
             note.updated_at = Utc::now().to_rfc3339();
-            self.write_and_index_note(note.clone(), false)?;
+            self.atomic_history(|engine| {
+                engine.seal_history(note_id, password)?;
+                engine.write_and_index_note(note.clone(), false)
+            })?;
         }
         self.unlocked_passwords.remove(note_id);
         self.unlocked_at.remove(note_id);
@@ -842,6 +876,7 @@ impl StorageEngine {
             return Ok(self.present_note(note));
         }
         let plaintext = decrypt_content(&note.content, password)?;
+        self.atomic_history(|engine| engine.seal_history(note_id, password))?;
         self.unlocked_passwords
             .insert(note_id.to_string(), password.to_string());
         self.unlocked_at
@@ -1070,9 +1105,18 @@ impl StorageEngine {
             note.content = plaintext;
             note.locked = false;
             note.updated_at = Utc::now().to_rfc3339();
+            let rows = self.read_history(note_id, password)?;
+            let saved = self.atomic_history(|engine| {
+                for row in rows {
+                    let hash = content_hash(&format!("{}\n{}", row.title, row.content));
+                    engine.conn.execute("INSERT OR IGNORE INTO note_revisions(id,note_id,title,content,content_hash,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
+                        params![row.id,note_id,row.title,row.content,hash,row.created_at]).map_err(|e|e.to_string())?;
+                }
+                engine.conn.execute("DELETE FROM sealed_history WHERE note_id=?1",[note_id]).map_err(|e|e.to_string())?;
+                engine.write_and_index_note(note, false)
+            })?;
             self.unlocked_passwords.remove(note_id);
             self.unlocked_at.remove(note_id);
-            let saved = self.write_and_index_note(note, false)?;
             return Ok(self.present_note(saved));
         }
         Ok(self.present_note(note))
@@ -1103,33 +1147,55 @@ impl StorageEngine {
     }
 
     pub fn create_backup_zip(&self) -> Result<BackupInfo, String> {
-        let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+        let legacy: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM note_revisions r JOIN notes_meta n ON n.id=r.note_id WHERE n.locked=1)",
+            [], |r| r.get(0)).map_err(|e|e.to_string())?;
+        if legacy { return Err("备份前，请逐一解锁旧版加密便签（含回收站）以保护历史版本".into()); }
+        let ts = Utc::now().format("%Y%m%d-%H%M%S-%f").to_string();
         let filename = format!("bq-backup-{ts}.zip");
         let zip_path = self.paths.backups_dir.join(&filename);
-        let file = fs::File::create(&zip_path)
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) { let _ = fs::remove_file(&self.0); }
+        }
+        let partial = Cleanup(zip_path.with_extension("partial"));
+        let snapshot = Cleanup(zip_path.with_extension("snapshot"));
+        self.conn.execute("VACUUM INTO ?1", [snapshot.0.to_string_lossy().as_ref()])
+            .map_err(|e|e.to_string())?;
+        {
+            let db = Connection::open(&snapshot.0).map_err(|e|e.to_string())?;
+            db.execute_batch("PRAGMA journal_mode=DELETE; DELETE FROM clipboard_history; VACUUM;")
+                .map_err(|e|e.to_string())?;
+        }
+        let file = fs::File::create(&partial.0)
             .map_err(|e| format!("Failed to create backup zip: {e}"))?;
         let mut zip = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
 
         let add_dir = |zip: &mut zip::ZipWriter<fs::File>, dir: &Path, prefix: &str| -> Result<(), String> {
-            let Ok(entries) = fs::read_dir(dir) else {
-                return Ok(());
-            };
-            for entry in entries.flatten() {
+            for entry in fs::read_dir(dir).map_err(|e|e.to_string())? {
+                let entry = entry.map_err(|e|e.to_string())?;
                 let p = entry.path();
-                if p.is_file() {
+                if entry.file_type().map_err(|e|e.to_string())?.is_file() && !p.ends_with("config.json.tmp")
+                    && !p.to_string_lossy().ends_with(".md.tmp") {
                     if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
-                        let data = fs::read(&p).map_err(|e| e.to_string())?;
+                        let mut data = fs::File::open(&p).map_err(|e| e.to_string())?;
                         zip.start_file(format!("{prefix}/{name}"), options)
                             .map_err(|e| e.to_string())?;
-                        zip.write_all(&data).map_err(|e| e.to_string())?;
+                        std::io::copy(&mut data, zip).map_err(|e| e.to_string())?;
                     }
                 }
             }
             Ok(())
         };
 
+        zip.start_file("bq.db", options).map_err(|e|e.to_string())?;
+        std::io::copy(&mut fs::File::open(&snapshot.0).map_err(|e|e.to_string())?, &mut zip)
+            .map_err(|e|e.to_string())?;
+        add_dir(&mut zip, &self.paths.trash_dir, "trash")?;
+        add_dir(&mut zip, &self.paths.fonts_dir, "fonts")?;
+        add_dir(&mut zip, &self.paths.exports_dir, "exports")?;
         add_dir(&mut zip, &self.paths.notes_dir, "notes")?;
         add_dir(&mut zip, &self.paths.assets_dir, "assets")?;
         if self.paths.config_path.exists() {
@@ -1138,10 +1204,12 @@ impl StorageEngine {
                 .map_err(|e| e.to_string())?;
             zip.write_all(&cfg_bytes).map_err(|e| e.to_string())?;
         }
-        zip.finish().map_err(|e| e.to_string())?;
+        zip.finish().and_then(|f| Ok(f.sync_all()?)).map_err(|e| e.to_string())?;
+        fs::rename(&partial.0,&zip_path).map_err(|e|e.to_string())?;
 
         // Retain the 10 most recent backups to keep portable folder lean.
         let mut backups = self.list_backups();
+        backups.retain(|b| b.filename.starts_with("bq-backup-"));
         if backups.len() > 10 {
             for old in backups.drain(10..) {
                 let _ = fs::remove_file(&old.path);
@@ -1474,12 +1542,6 @@ impl StorageEngine {
             Some(PathBuf::from(&note.file_path))
         };
 
-        // Rename file on disk cleanly if title changed
-        if let Some(ref prev) = old_path {
-            if prev != &desired_path && prev.exists() {
-                let _ = fs::remove_file(prev);
-            }
-        }
         note.file_path = desired_path.to_string_lossy().to_string();
 
         let markdown_raw = serialize_note_markdown(&note)?;
@@ -1487,12 +1549,19 @@ impl StorageEngine {
 
         // Atomic write via temporary sibling file
         let tmp_path = desired_path.with_extension("md.tmp");
-        fs::write(&tmp_path, &markdown_raw)
-            .map_err(|e| format!("Failed to write note file: {e}"))?;
-        fs::rename(&tmp_path, &desired_path)
-            .or_else(|_| fs::copy(&tmp_path, &desired_path).map(|_| ()).and_then(|_| fs::remove_file(&tmp_path)))
-            .map_err(|e| format!("Failed to finalize note file: {e}"))?;
-
+        fs::File::create(&tmp_path).and_then(|mut f| {
+            f.write_all(markdown_raw.as_bytes())?;
+            f.sync_all()
+        }).and_then(|_| fs::rename(&tmp_path, &desired_path))
+            .map_err(|e| format!("保存便签失败，原文件已保留: {e}"))?;
+        if let Some(prev) = old_path {
+            if prev != desired_path && prev.exists()
+                && !prev.to_string_lossy().eq_ignore_ascii_case(&note.file_path)
+                && prev.parent() == Some(dir.as_path()) {
+                fs::remove_file(&prev).map_err(|e| format!("新文件已写入，旧文件清理失败: {e}"))?;
+                self.known_hashes.remove(&prev.to_string_lossy().to_string());
+            }
+        }
         self.known_hashes.insert(note.file_path.clone(), hash.clone());
         self.upsert_note_in_db(&note, &hash)?;
 
@@ -1689,6 +1758,9 @@ mod tests {
         let locked = engine.lock_note(&created.id, "ink-2026").unwrap();
         assert!(locked.locked);
         assert!(!locked.is_unlocked);
+        assert!(engine.list_revisions(&created.id).is_err());
+        assert!(engine.restore_revision(&created.id, oldest.id).is_err());
+        assert!(engine.plain_history(&created.id).unwrap().is_empty());
         let disk_locked = fs::read_to_string(&locked.file_path).unwrap();
         assert!(disk_locked.contains("BQ-ENCRYPTED-V1"));
         assert!(!disk_locked.contains("采菊东篱下"));
@@ -1702,6 +1774,17 @@ mod tests {
         let backup = engine.create_backup_zip().unwrap();
         assert!(Path::new(&backup.path).exists());
         assert!(backup.size_bytes > 0);
+        let mut zip = zip::ZipArchive::new(fs::File::open(backup.path).unwrap()).unwrap();
+        assert!(zip.by_name("bq.db").unwrap().size()>0);
+        assert_eq!(engine.list_revisions(&created.id).unwrap().len(), revs.len());
+        engine.remove_note_lock(&created.id,"ink-2026").unwrap();
+        assert_eq!(engine.list_revisions(&created.id).unwrap().len(), revs.len());
+        let mut renamed = engine.get_raw_note(&created.id).unwrap().unwrap();
+        renamed.title = "模拟写入失败".into();
+        let blocked = engine.paths.notes_dir.join(safe_note_filename(&renamed.title,&renamed.id)).with_extension("md.tmp");
+        fs::create_dir(&blocked).unwrap();
+        assert!(engine.write_and_index_note(renamed,false).is_err());
+        assert!(Path::new(&created.file_path).exists());
 
         // Soft delete & restore
         engine.soft_delete_note(&created.id).unwrap();

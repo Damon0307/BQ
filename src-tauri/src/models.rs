@@ -276,7 +276,7 @@ impl Default for AppConfig {
             workspaces: default_workspaces(),
             active_workspace: default_active_workspace(),
             auto_start: false,
-            clipboard_monitor_enabled: true,
+            clipboard_monitor_enabled: false,
             clipboard_max_items: 100,
             auto_backup_enabled: true,
             auto_lock_minutes: 15,

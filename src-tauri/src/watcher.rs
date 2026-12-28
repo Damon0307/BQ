@@ -32,7 +32,9 @@ pub fn spawn_notes_watcher(
                 continue;
             }
             // Small debounce for editors writing via temp-and-rename
-            std::thread::sleep(std::time::Duration::from_millis(180));
+            let start = std::time::Instant::now();
+            while start.elapsed() < std::time::Duration::from_millis(750)
+                && rx.recv_timeout(std::time::Duration::from_millis(180)).is_ok() {}
             let changed = if let Ok(mut guard) = storage.lock() {
                 guard.sync_from_disk().unwrap_or(0)
             } else {

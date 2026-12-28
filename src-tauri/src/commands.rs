@@ -486,10 +486,17 @@ pub fn save_config(
     state: State<'_, AppState>,
     config: AppConfig,
 ) -> Result<AppConfig, String> {
-    let _ = set_windows_autostart(config.auto_start);
     let saved = {
         let guard = state.storage.lock().map_err(|e| e.to_string())?;
-        guard.save_config(&config)?
+        let previous = guard.load_config();
+        if previous.auto_start != config.auto_start {
+            set_windows_autostart(config.auto_start)?;
+        }
+        guard.save_config(&config).inspect_err(|_| {
+            if previous.auto_start != config.auto_start {
+                let _ = set_windows_autostart(previous.auto_start);
+            }
+        })?
     };
     crate::reload_shortcuts(&app, &state);
     let _ = app.emit("bq://config-changed", &saved);

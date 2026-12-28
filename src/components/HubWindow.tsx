@@ -176,8 +176,8 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     let unsubs: (() => void)[] = [];
     void Promise.all([
       listen("bq://notes-changed", () => void refreshAll()),
-      listen("bq://clipboard-updated", () => void refreshAll()),
-      listen("bq://reminders-changed", () => void refreshAll()),
+      listen("bq://clipboard-updated", () => void api.listClipboard().then(setClipboard)),
+      listen("bq://reminders-changed", () => void api.listReminders().then(setReminders)),
       listen("bq://focus-search", () => {
         setTab("notes");
         requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -306,7 +306,8 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   };
 
   const handleCreateBackup = async () => {
-    const info = await api.createBackup();
+    const info = await api.createBackup().catch(e => { showToast(String(e)); return null; });
+    if (!info) return;
     await refreshAll();
     showToast(`备份完成：${info.filename}`);
   };
@@ -960,8 +961,9 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             </div>
           )}
 
-          {tab === "market" && config && (
-            <MarketPanel
+          {config && (
+            <div hidden={tab !== "market"}><MarketPanel
+              active={tab === "market"} popup={showToast}
               items={config.watchlist ?? []}
               save={(watchlist) => handleUpdateConfig({ watchlist })}
               write={async (title, content) => {
@@ -970,7 +972,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 await refreshAll();
                 showToast("已创建复盘便签");
               }}
-            />
+            /></div>
           )}
           {tab === "calendar" && (
             <CalendarTimelineView
