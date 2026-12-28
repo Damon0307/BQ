@@ -265,6 +265,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             market::market_quotes,
+            market::market_popup,
             commands::list_notes,
             commands::get_note,
             commands::create_note,

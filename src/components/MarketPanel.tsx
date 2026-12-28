@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { sendNotification } from "@tauri-apps/plugin-notification";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../lib/api";
 import { alertFor, indexes, normalize, ageMs, fetchMarket, newAlerts, polling, Quote, Watch } from "../lib/market";
@@ -73,7 +72,7 @@ export function MarketPanel({ items, save, write, active, popup }: Props) {
         if (messages.length) {
           const body = messages.join(" · ");
           latest.current(body);
-          try { sendNotification({title:"BQ 到价提醒", body}); } catch { /* Hub toast remains available */ }
+          void invoke("market_popup", {body}).catch(()=>setError("弹窗未能打开，请检查主窗口中的提醒"));
         }
         if (visible) {
           setQuotes(next);
@@ -126,6 +125,9 @@ export function MarketPanel({ items, save, write, active, popup }: Props) {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-base font-semibold">A 股盯盘</h2>
       <span className="ml-auto opacity-70">{polling(now) ? "约 5 秒刷新" : "当前时段暂停轮询"} · 北京时间</span>
+      {isTauriRuntime() && <button className={btn} onClick={() => void invoke("market_popup", {
+        body:"测试成功 · 到价时会在这里显示股票名称与价格。"
+      }).catch(()=>setError("无法打开提醒弹窗"))}>测试提醒</button>}
       <button className={btn} disabled={loading} onClick={() => setTick(t => t + 1)}>{loading ? "更新中…" : "刷新"}</button>
     </div>
     <div className="grid grid-cols-3 gap-2">
@@ -175,6 +177,6 @@ export function MarketPanel({ items, save, write, active, popup }: Props) {
         </div>
       </div>;
     })}
-    <p className="leading-5 opacity-70">腾讯行情 · 缺失或延迟时尝试新浪。仅发送查询代码。工作日 09:15–11:31、13:00–15:01 轮询，未排除节假日。报价可能延迟，请核对时间。设置提醒价后，切换页面或隐藏主窗仍会监测该股票。超过 20 秒的报价不触发。Windows 通知受系统设置影响。</p>
+    <p className="leading-5 opacity-70">腾讯行情 · 缺失或延迟时尝试新浪。仅发送查询代码。工作日 09:15–11:31、13:00–15:01 轮询，未排除节假日。报价可能延迟，请核对时间。设置提醒价后，切换页面或隐藏主窗仍会监测该股票。超过 20 秒的报价不触发。到价弹窗显示 12 秒，老板键隐藏期间不弹出。</p>
   </section>;
 }

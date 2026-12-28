@@ -1,0 +1,10 @@
+{
+  "identifier": "note-close",
+  "description": "Finish closing a standalone note after the save handler succeeds",
+  "windows": [
+    "note-*"
+  ],
+  "permissions": [
+    "core:window:allow-destroy"
+  ]
+}

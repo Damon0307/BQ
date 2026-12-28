@@ -158,6 +158,7 @@ export const App: React.FC = () => {
 
   // Load custom fonts and apply global UI typography scale across every window
   useEffect(() => {
+    if (window.location.hash.startsWith("#market-alert?")) return;
     const applyScale = (scale?: string) => {
       document.documentElement.dataset.uiScale = scale || "comfortable";
     };
@@ -181,6 +182,17 @@ export const App: React.FC = () => {
     });
     return () => unsub?.();
   }, []);
+
+  if (hash.startsWith("#market-alert?")) {
+    const message = new URLSearchParams(hash.slice(hash.indexOf("?")+1)).get("text");
+    return <section role="alert" className="flex h-screen flex-col gap-2 border border-teal-800 bg-[#f4faf7] p-4 text-[#173f37]">
+      <div className="flex items-center justify-between text-xs">
+        <strong>BQ · 到价提醒</strong>
+        <button className="cursor-pointer" aria-label="关闭提醒" onClick={() => void getCurrentWindow().close()}><X size={16}/></button>
+      </div>
+      <div className="overflow-y-auto break-words text-sm font-medium tabular-nums">{message}</div>
+    </section>;
+  }
 
   if (hash.startsWith("#note/")) {
     const id = hash.slice("#note/".length);

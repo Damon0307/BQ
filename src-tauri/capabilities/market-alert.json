@@ -1,0 +1,10 @@
+{
+  "identifier": "market-alert",
+  "description": "Allow the portable price alert to dismiss itself",
+  "windows": [
+    "market-alert-*"
+  ],
+  "permissions": [
+    "core:window:allow-close"
+  ]
+}
