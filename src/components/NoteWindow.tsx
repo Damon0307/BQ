@@ -28,9 +28,8 @@ import { getTodoStats, sortCompletedTodosToBottom } from "../lib/markdown";
 import { InkFontStyle, Note, NoteUpdatePayload, Reminder } from "../types";
 import {
   CeladonSmokeDecorations,
-  InkBrushDivider,
-  InkDecorations,
   VermilionSeal,
+  WarmTeaDecorations,
 } from "./InkDecorations";
 import { LockOverlay } from "./LockOverlay";
 import { NoteEditor } from "./NoteEditor";
@@ -59,7 +58,7 @@ interface NoteWindowProps {
 
 export const NoteWindow: React.FC<NoteWindowProps> = ({
   note,
-  inkFontStyle = "kai",
+  inkFontStyle = "sans",
   sealChar = "钉",
   workspaces = ["默认", "工作", "生活", "灵感"],
   allNoteTitles = [],
@@ -91,16 +90,31 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const [dockPeeking, setDockPeeking] = useState(false);
 
   const saveTimerRef = useRef<number | null>(null);
-  const isInk = note.skin === "ink-wash";
   const isCeladon = note.skin === "classic-paper";
+  const isWarmTea = note.skin === "warm-tea";
   const pinSealText = (sealChar || "钉").trim().slice(0, 1) || "钉";
 
   const todoStats = useMemo(() => getTodoStats(content), [content]);
+  const hasActiveOverlay =
+    showSkinPicker || showReminder || showRevisions || lockModal !== null || showTagInput;
 
   useEffect(() => {
     setTitle(note.title);
     setContent(note.content);
   }, [note.id, note.title, note.content, note.is_unlocked]);
+
+  // Close open popovers smoothly on Escape
+  useEffect(() => {
+    if (!showSkinPicker && !showReminder) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowSkinPicker(false);
+        setShowReminder(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showSkinPicker, showReminder]);
 
   const commitUpdate = async (patch: Omit<NoteUpdatePayload, "id">) => {
     const updated = await api.updateNote({ id: note.id, ...patch });
@@ -136,6 +150,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   };
 
   const handleToggleCollapse = () => {
+    setShowSkinPicker(false);
+    setShowReminder(false);
     void commitUpdate({ collapsed: !note.collapsed });
   };
 
@@ -149,6 +165,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   };
 
   const handleMouseLeaveDock = () => {
+    // Never auto-hide while the user has a popover/drawer open
+    if (hasActiveOverlay) return;
     if (note.edge_dock !== "none") {
       setDockPeeking(true);
       void api.dockNoteWindow(note.id, note.edge_dock, true);
@@ -241,35 +259,35 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       onMouseLeave={handleMouseLeaveDock}
       onMouseEnter={handleMouseEnterDock}
     >
-      {/* Pure vector skin atmosphere layers */}
-      {isInk && (
-        <InkDecorations
-          watermark={note.ink_watermark}
-          variant={note.ink_variant}
-        />
-      )}
+      {/* Pure vector lightweight skin atmosphere layers (zero GPU filters) */}
       {isCeladon && (
         <CeladonSmokeDecorations
           tone={note.paper_color}
           watermark={note.celadon_watermark || "smoke"}
         />
       )}
+      {isWarmTea && (
+        <WarmTeaDecorations
+          variant={note.ink_variant}
+          watermark={note.ink_watermark}
+        />
+      )}
 
       {/* Custom Frameless Title Bar */}
       <header
-        className="bq-drag-region relative z-10 flex h-10 shrink-0 cursor-move items-center justify-between gap-1.5 px-2.5"
+        className="bq-drag-region relative z-20 flex h-10 shrink-0 cursor-move items-center justify-between gap-1.5 px-2.5"
         style={{
           background: "var(--bq-bg-header)",
-          borderBottom: isInk ? "none" : "1px solid var(--bq-border)",
+          borderBottom: "1px solid var(--bq-border)",
         }}
         onMouseDown={handleHeaderMouseDown}
         onDoubleClick={handleToggleCollapse}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          {isInk ? (
+          {note.pinned && pinSealText !== "钉" ? (
             <VermilionSeal
               char={pinSealText}
-              title={note.pinned ? "已置顶（点击取消）" : "点击置顶桌面"}
+              title="已置顶（点击取消）"
               active={note.pinned}
               onClick={() => void commitUpdate({ pinned: !note.pinned })}
             />
@@ -285,27 +303,6 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             >
               <Pin size={14} className={note.pinned ? "fill-current" : ""} />
             </button>
-          )}
-
-          {isInk && note.locked && (
-            <VermilionSeal
-              char="密"
-              title={note.is_unlocked ? "已临时解锁（点击立即重新上锁）" : "已加密锁定"}
-              active={!note.is_unlocked}
-              onClick={() => {
-                if (note.is_unlocked) {
-                  void api.relockNote(note.id).then(onUpdated);
-                }
-              }}
-            />
-          )}
-
-          {isInk && reminder?.enabled && (
-            <VermilionSeal
-              char="急"
-              title={`定时提醒：${new Date(reminder.fire_at).toLocaleString("zh-CN")}`}
-              onClick={() => setShowReminder((v) => !v)}
-            />
           )}
 
           <input
@@ -405,18 +402,39 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         </div>
       </header>
 
-      {/* Dry-brush ink divider for Ink Wash skin */}
-      {isInk && !note.collapsed && <InkBrushDivider variant={note.ink_variant} />}
+      {/* Click-outside dismiss layer for popovers */}
+      {(showSkinPicker || showReminder) && !note.collapsed && (
+        <div
+          className="bq-no-drag absolute inset-0 top-10 z-30 bg-black/5"
+          onMouseDown={() => {
+            setShowSkinPicker(false);
+            setShowReminder(false);
+          }}
+        />
+      )}
 
       {/* Skin + Workspace + Font Size + Opacity Popover */}
       {showSkinPicker && !note.collapsed && (
         <div
-          className="bq-no-drag absolute top-11 right-2.5 z-40 max-h-[82%] w-64 overflow-y-auto rounded-xl border p-3 shadow-xl"
+          className="bq-no-drag absolute top-11 right-2.5 z-40 max-h-[calc(100%-86px)] w-64 overflow-y-auto rounded-xl border p-3 shadow-xl"
           style={{
             background: "var(--bq-bg)",
             borderColor: "var(--bq-border)",
           }}
+          onMouseDown={(e) => e.stopPropagation()}
         >
+          <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+            <span>外观与分组</span>
+            <button
+              type="button"
+              onClick={() => setShowSkinPicker(false)}
+              className="rounded p-0.5 opacity-65 hover:bg-black/10 hover:opacity-100 cursor-pointer"
+              title="收起面板 (Esc)"
+            >
+              <X size={13} />
+            </button>
+          </div>
+
           <SkinPicker
             skin={note.skin}
             paperColor={note.paper_color}
@@ -427,7 +445,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           />
 
           <div
-            className="mt-3 space-y-2.5 border-t pt-2.5 text-xs"
+            className="mt-2.5 space-y-2 border-t pt-2.5 text-xs"
             style={{ borderColor: "var(--bq-border)" }}
           >
             <div>

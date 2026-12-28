@@ -292,13 +292,13 @@ mod tests {
             id: "test-12345678".into(),
             title: "水墨清单".into(),
             content: "- [ ] 泡一壶茶\n- [x] 写完核心存储".into(),
-            skin: SkinId::InkWash,
+            skin: SkinId::WarmTea,
             paper_color: "celadon".into(),
             celadon_watermark: "smoke".into(),
-            ink_variant: "xuan".into(),
-            ink_watermark: "bamboo".into(),
+            ink_variant: "day".into(),
+            ink_watermark: "leaf".into(),
             workspace: "默认".into(),
-            tags: vec!["日常".into(), "国风".into()],
+            tags: vec!["日常".into(), "暖茶".into()],
             pinned: true,
             locked: false,
             is_unlocked: true,
@@ -318,8 +318,8 @@ mod tests {
         let md = serialize_note_markdown(&note).unwrap();
         let parsed = parse_note_markdown(&md, "test.md", false);
         assert_eq!(parsed.id, note.id);
-        assert_eq!(parsed.skin, SkinId::InkWash);
-        assert_eq!(parsed.ink_watermark, "bamboo");
+        assert_eq!(parsed.skin, SkinId::WarmTea);
+        assert_eq!(parsed.ink_watermark, "leaf");
         assert_eq!(parsed.content, note.content);
 
         let todos = extract_todos(&parsed);

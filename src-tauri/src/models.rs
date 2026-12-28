@@ -6,12 +6,13 @@ pub enum SkinId {
     ClassicPaper,
     MinimalLight,
     MidnightDark,
-    InkWash,
+    #[serde(alias = "ink-wash")]
+    WarmTea,
 }
 
 impl Default for SkinId {
     fn default() -> Self {
-        Self::InkWash
+        Self::ClassicPaper
     }
 }
 
@@ -21,7 +22,7 @@ impl SkinId {
             Self::ClassicPaper => "classic-paper",
             Self::MinimalLight => "minimal-light",
             Self::MidnightDark => "midnight-dark",
-            Self::InkWash => "ink-wash",
+            Self::WarmTea => "warm-tea",
         }
     }
 
@@ -30,7 +31,7 @@ impl SkinId {
             "classic-paper" => Self::ClassicPaper,
             "minimal-light" => Self::MinimalLight,
             "midnight-dark" => Self::MidnightDark,
-            "ink-wash" => Self::InkWash,
+            "warm-tea" | "ink-wash" => Self::WarmTea,
             _ => Self::ClassicPaper,
         }
     }
@@ -250,12 +251,12 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            default_skin: SkinId::InkWash,
+            default_skin: SkinId::ClassicPaper,
             default_paper_color: "celadon".into(),
             default_celadon_watermark: default_celadon_watermark(),
-            default_ink_variant: "xuan".into(),
-            default_ink_watermark: "mountain".into(),
-            ink_font_style: "kai".into(),
+            default_ink_variant: "day".into(),
+            default_ink_watermark: "leaf".into(),
+            ink_font_style: "sans".into(),
             seal_char: default_seal_char(),
             show_lunar_calendar: true,
             workspaces: default_workspaces(),
@@ -265,7 +266,7 @@ impl Default for AppConfig {
             clipboard_max_items: 100,
             auto_backup_enabled: true,
             auto_lock_minutes: 15,
-            acrylic_enabled: true,
+            acrylic_enabled: false,
             shortcuts: ShortcutConfig::default(),
             portable_dir: String::new(),
             custom_fonts: Vec::new(),

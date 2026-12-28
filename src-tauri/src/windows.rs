@@ -2,12 +2,24 @@ use crate::capture::PendingCapture;
 use crate::models::{Note, NoteBounds, NoteUpdatePayload};
 use crate::storage::StorageEngine;
 use crate::win32::{apply_windows_window_polish, set_click_through};
+use std::collections::HashMap;
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, WebviewUrl,
     WebviewWindowBuilder, WindowEvent,
 };
 use uuid::Uuid;
+
+pub struct GeometryUpdate {
+    pub note_id: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub edge: Option<String>,
+}
 
 pub struct AppState {
     pub storage: Arc<Mutex<StorageEngine>>,
@@ -15,6 +27,58 @@ pub struct AppState {
     pub boss_hidden_labels: Arc<Mutex<Vec<String>>>,
     pub boss_active: Arc<Mutex<bool>>,
     pub notes_visible: Arc<Mutex<bool>>,
+    pub geom_tx: Sender<GeometryUpdate>,
+}
+
+/// Spawns a lightweight background worker that debounces window move/resize events
+/// so Win32 WndProc NEVER blocks on SQLite or Mutex locks.
+pub fn spawn_geometry_saver(storage: Arc<Mutex<StorageEngine>>) -> Sender<GeometryUpdate> {
+    let (tx, rx) = mpsc::channel::<GeometryUpdate>();
+    std::thread::spawn(move || {
+        let mut pending: HashMap<String, (GeometryUpdate, Instant)> = HashMap::new();
+        loop {
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(upd) => {
+                    pending.insert(upd.note_id.clone(), (upd, Instant::now()));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+
+            let ready_ids: Vec<String> = pending
+                .iter()
+                .filter(|(_, (_, ts))| ts.elapsed() >= Duration::from_millis(350))
+                .map(|(k, _)| k.clone())
+                .collect();
+
+            if ready_ids.is_empty() {
+                continue;
+            }
+            if let Ok(mut guard) = storage.lock() {
+                for id in ready_ids {
+                    if let Some((upd, _)) = pending.remove(&id) {
+                        let existing_h = guard
+                            .get_note(&upd.note_id)
+                            .ok()
+                            .flatten()
+                            .map(|n| if n.collapsed { n.bounds.h } else { upd.h })
+                            .unwrap_or(upd.h);
+                        let _ = guard.save_window_geometry_light(
+                            &upd.note_id,
+                            NoteBounds {
+                                x: upd.x,
+                                y: upd.y,
+                                w: upd.w.max(240.0),
+                                h: existing_h.max(200.0),
+                            },
+                            upd.edge.as_deref(),
+                        );
+                    }
+                }
+            }
+        }
+    });
+    tx
 }
 
 pub fn note_window_label(note_id: &str) -> String {
@@ -57,10 +121,11 @@ pub fn open_or_focus_note_window(app: &AppHandle, note: &Note) -> Result<(), Str
         let _ = set_click_through(&win, true);
     }
 
-    // Persist moved/resized bounds and perform smart edge-snap detection automatically
+    // Non-blocking geometry & edge-snap dispatch (zero Mutex locks on Win32 WndProc thread!)
     let app_clone = app.clone();
     let note_id = note.id.clone();
     let label_clone = label.clone();
+    let geom_tx = app.state::<AppState>().geom_tx.clone();
     win.on_window_event(move |event| match event {
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
             let Some(w) = app_clone.get_webview_window(&label_clone) else {
@@ -74,7 +139,6 @@ pub fn open_or_focus_note_window(app: &AppHandle, note: &Note) -> Result<(), Str
             let lw = size.width as f64 / scale;
             let lh = size.height as f64 / scale;
 
-            // Detect proximity to monitor edges for automatic edge-docking (skip if collapsed or peeked offscreen)
             let mut detected_edge: Option<String> = None;
             if let Ok(Some(mon)) = w.current_monitor() {
                 let mscale = mon.scale_factor();
@@ -101,26 +165,14 @@ pub fn open_or_focus_note_window(app: &AppHandle, note: &Note) -> Result<(), Str
                 }
             }
 
-            let state = app_clone.state::<AppState>();
-            if let Ok(mut guard) = state.storage.lock() {
-                // Only persist non-collapsed height so expanding restores full height
-                let existing_h = guard
-                    .get_note(&note_id)
-                    .ok()
-                    .flatten()
-                    .map(|n| if n.collapsed { n.bounds.h } else { lh })
-                    .unwrap_or(lh);
-                let _ = guard.save_window_geometry_light(
-                    &note_id,
-                    NoteBounds {
-                        x: lx,
-                        y: ly,
-                        w: lw.max(240.0),
-                        h: existing_h.max(200.0),
-                    },
-                    detected_edge.as_deref(),
-                );
-            };
+            let _ = geom_tx.send(GeometryUpdate {
+                note_id: note_id.clone(),
+                x: lx,
+                y: ly,
+                w: lw,
+                h: lh,
+                edge: detected_edge,
+            });
         }
         _ => {}
     });

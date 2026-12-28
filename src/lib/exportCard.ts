@@ -15,32 +15,32 @@ interface CardTheme {
 }
 
 function resolveCardTheme(note: Note): CardTheme {
-  if (note.skin === "ink-wash") {
-    if (note.ink_variant === "songyan") {
+  if (note.skin === "warm-tea") {
+    if (note.ink_variant === "night" || note.ink_variant === "songyan") {
       return {
-        bg: "#1c1e20",
-        headerBg: "#25282b",
-        border: "rgba(206, 198, 182, 0.24)",
-        text: "#e4ded1",
-        muted: "#989184",
-        accent: "#d45245",
-        sealBg: "#c64336",
-        sealFg: "#f7f1e5",
-        fontTitle: '"LXGW WenKai", "KaiTi", "SimSun", Georgia, serif',
-        fontBody: '"LXGW WenKai", "FangSong", "Microsoft YaHei", serif',
+        bg: "#231d19",
+        headerBg: "#2e2620",
+        border: "rgba(218, 178, 134, 0.24)",
+        text: "#f2e7d8",
+        muted: "#b5a08c",
+        accent: "#e28a4f",
+        sealBg: "#c96e35",
+        sealFg: "#fff8f0",
+        fontTitle: '"Segoe UI", "Microsoft YaHei", sans-serif',
+        fontBody: '"Segoe UI", "Microsoft YaHei", sans-serif',
       };
     }
     return {
-      bg: "#f4efe4",
-      headerBg: "#ede5d5",
-      border: "rgba(74, 65, 52, 0.28)",
-      text: "#2a2621",
-      muted: "#766d60",
-      accent: "#b83b2e",
-      sealBg: "#b83b2e",
-      sealFg: "#faf5eb",
-      fontTitle: '"LXGW WenKai", "KaiTi", "SimSun", Georgia, serif',
-      fontBody: '"LXGW WenKai", "FangSong", "Microsoft YaHei", serif',
+      bg: "#faf5ee",
+      headerBg: "#f2e7d8",
+      border: "rgba(155, 96, 52, 0.24)",
+      text: "#2c221b",
+      muted: "#7a6150",
+      accent: "#be5d2b",
+      sealBg: "#be5d2b",
+      sealFg: "#fff9f2",
+      fontTitle: '"Segoe UI", "Microsoft YaHei", sans-serif',
+      fontBody: '"Segoe UI", "Microsoft YaHei", sans-serif',
     };
   }
   if (note.skin === "midnight-dark") {
@@ -197,7 +197,7 @@ export function renderNoteCardPngDataUrl(note: Note, sealChar = "钉"): string {
 
   // Subtle decorative atmospheric silhouette at bottom-right
   ctx.save();
-  ctx.globalAlpha = note.skin === "ink-wash" ? 0.1 : 0.11;
+  ctx.globalAlpha = note.skin === "warm-tea" ? 0.1 : 0.11;
   ctx.fillStyle = theme.accent;
   ctx.beginPath();
   ctx.moveTo(width - 260, height);

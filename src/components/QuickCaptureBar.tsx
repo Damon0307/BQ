@@ -63,9 +63,9 @@ export const QuickCaptureBar: React.FC<QuickCaptureBarProps> = ({
   return (
     <div
       className="bq-skin flex h-full w-full flex-col justify-between p-3.5"
-      data-skin={config?.default_skin ?? "ink-wash"}
+      data-skin={config?.default_skin ?? "classic-paper"}
       data-paper={config?.default_paper_color ?? "celadon"}
-      data-ink-variant={config?.default_ink_variant ?? "xuan"}
+      data-ink-variant={config?.default_ink_variant ?? "day"}
     >
       <div className="flex items-center gap-2.5">
         <span

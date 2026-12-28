@@ -55,7 +55,7 @@ export const PomodoroBar: React.FC<PomodoroBarProps> = ({ skin, onClose }) => {
   const mins = String(Math.floor(leftSec / 60)).padStart(2, "0");
   const secs = String(leftSec % 60).padStart(2, "0");
   const progress = totalSec > 0 ? ((totalSec - leftSec) / totalSec) * 100 : 0;
-  const isInk = skin === "ink-wash";
+  const isTea = skin === "warm-tea";
 
   return (
     <div
@@ -75,11 +75,11 @@ export const PomodoroBar: React.FC<PomodoroBarProps> = ({ skin, onClose }) => {
           </span>
           <span className="text-[11px] opacity-70">
             {leftSec === 0
-              ? isInk
-                ? "一炷香尽 · 专注完成"
+              ? isTea
+                ? "一盏茶毕 · 专注完成"
                 : "计时完成！"
-              : isInk
-                ? "燃香专注"
+              : isTea
+                ? "品茶专注"
                 : "专注计时"}
           </span>
         </div>
@@ -134,15 +134,12 @@ export const PomodoroBar: React.FC<PomodoroBarProps> = ({ skin, onClose }) => {
         </div>
       </div>
 
-      {/* Progress / Incense stick bar */}
       <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-black/10">
         <div
           className="h-full rounded-full transition-all duration-500"
           style={{
             width: `${progress}%`,
-            background: isInk
-              ? "linear-gradient(90deg, var(--bq-text-muted) 0%, var(--bq-accent) 100%)"
-              : "var(--bq-accent)",
+            background: "var(--bq-accent)",
           }}
         />
       </div>

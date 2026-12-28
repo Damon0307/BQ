@@ -1,15 +1,15 @@
 /* ==========================================================================
-   BQ Four-Skin Visual System
-   1. classic-paper  (暖纸便利贴 — 5 paper tones)
-   2. minimal-light  (极简雾白 — Win11 translucent frosted glass)
+   BQ Four-Skin Visual System (Zero GPU-stalling blur/turbulence filters)
+   1. classic-paper  (青瓦炊烟 · 默认 — 5 crisp celadon & countryside tones)
+   2. minimal-light  (极简雾白 — clean modern Win11 light)
    3. midnight-dark  (暗夜护眼 — low-glare charcoal)
-   4. ink-wash       (中国风·水墨丹青 — Xuan day / Songyan night + SVG paper grain)
+   4. warm-tea       (琥珀暖茶 — editorial warm cream day / espresso latte night)
    ========================================================================== */
 
 .bq-skin {
   --bq-bg: #eef5f2;
   --bq-bg-header: #dcebe5;
-  --bq-surface: rgba(255, 255, 255, 0.68);
+  --bq-surface: rgba(255, 255, 255, 0.72);
   --bq-border: rgba(33, 116, 105, 0.24);
   --bq-text: #162925;
   --bq-text-muted: #466660;
@@ -17,7 +17,7 @@
   --bq-accent-soft: rgba(31, 118, 106, 0.12);
   --bq-danger: #c43c35;
   --bq-code-bg: rgba(26, 78, 70, 0.075);
-  --bq-shadow: 0 12px 32px rgba(18, 44, 39, 0.15), 0 2px 6px rgba(18, 44, 39, 0.07);
+  --bq-shadow: 0 10px 28px rgba(18, 44, 39, 0.14), 0 2px 6px rgba(18, 44, 39, 0.07);
   --bq-scrollbar: rgba(45, 92, 84, 0.25);
   --bq-scrollbar-hover: rgba(45, 92, 84, 0.45);
   --bq-radius: 12px;
@@ -32,10 +32,10 @@
   font-family: var(--bq-font-body);
   position: relative;
   overflow: hidden;
-  transition: background-color 0.22s ease, border-color 0.22s ease, color 0.22s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
 }
 
-/* ---- 1. Celadon Smoke (青瓦炊烟 — 5 crisp celadon & countryside tones) ---- */
+/* ---- 1. Celadon Smoke (青瓦炊烟 · 默认主题) ---- */
 .bq-skin[data-skin="classic-paper"] {
   background-image:
     radial-gradient(ellipse at 14% 8%, rgba(255, 255, 255, 0.72) 0%, transparent 56%),
@@ -87,7 +87,7 @@
   --bq-accent-soft: rgba(44, 111, 104, 0.12);
 }
 
-/* 浅麦 (crisp warm wheat with high contrast) */
+/* 浅麦 */
 .bq-skin[data-skin="classic-paper"][data-paper="sakura"] {
   --bq-bg: #f6f3ea;
   --bq-bg-header: #eae3d2;
@@ -98,130 +98,116 @@
   --bq-accent-soft: rgba(143, 99, 39, 0.13);
 }
 
-/* ---- 2. Minimal Light (极简雾白 · Win11 亚克力感) ---- */
+/* ---- 2. Minimal Light (极简雾白 · 干净流畅) ---- */
 .bq-skin[data-skin="minimal-light"] {
-  --bq-bg: rgba(252, 253, 255, 0.92);
-  --bq-bg-header: rgba(244, 246, 250, 0.9);
-  --bq-surface: rgba(241, 245, 249, 0.72);
-  --bq-border: rgba(15, 23, 42, 0.11);
-  --bq-text: #18202c;
-  --bq-text-muted: #64748b;
+  --bq-bg: #fcfdff;
+  --bq-bg-header: #f3f6fa;
+  --bq-surface: #f7f9fc;
+  --bq-border: rgba(15, 23, 42, 0.12);
+  --bq-text: #17202c;
+  --bq-text-muted: #607086;
   --bq-accent: #2563eb;
   --bq-accent-soft: rgba(37, 99, 235, 0.1);
-  --bq-code-bg: rgba(15, 23, 42, 0.05);
-  --bq-shadow: 0 14px 36px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.08);
-  backdrop-filter: blur(18px) saturate(140%);
+  --bq-code-bg: rgba(15, 23, 42, 0.055);
+  --bq-shadow: 0 12px 32px rgba(15, 23, 42, 0.11), 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
 /* ---- 3. Midnight Dark (暗夜护眼) ---- */
 .bq-skin[data-skin="midnight-dark"] {
   --bq-bg: #1e2024;
   --bq-bg-header: #26292f;
-  --bq-surface: rgba(255, 255, 255, 0.045);
-  --bq-border: rgba(255, 255, 255, 0.09);
-  --bq-text: #e2e6ee;
-  --bq-text-muted: #8c95a6;
+  --bq-surface: rgba(255, 255, 255, 0.05);
+  --bq-border: rgba(255, 255, 255, 0.1);
+  --bq-text: #e4e8f0;
+  --bq-text-muted: #939cad;
   --bq-accent: #60a5fa;
   --bq-accent-soft: rgba(96, 165, 250, 0.15);
   --bq-danger: #f87171;
-  --bq-code-bg: rgba(255, 255, 255, 0.065);
-  --bq-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --bq-code-bg: rgba(255, 255, 255, 0.07);
+  --bq-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.28);
   --bq-scrollbar: rgba(255, 255, 255, 0.18);
   --bq-scrollbar-hover: rgba(255, 255, 255, 0.34);
 }
 
-/* ---- 4. Chinese Ink Wash (中国风 · 水墨丹青) ---- */
-.bq-skin[data-skin="ink-wash"] {
-  --bq-bg: #f4efe4;
-  --bq-bg-header: rgba(237, 229, 213, 0.72);
-  --bq-surface: rgba(255, 252, 245, 0.56);
-  --bq-border: rgba(74, 65, 52, 0.24);
-  --bq-text: #2a2621;
-  --bq-text-muted: #766d60;
-  --bq-accent: #b83b2e; /* 朱砂红 Vermilion */
-  --bq-accent-soft: rgba(184, 59, 46, 0.11);
-  --bq-danger: #a82e23;
-  --bq-code-bg: rgba(58, 50, 38, 0.065);
-  --bq-shadow: 0 16px 38px rgba(38, 30, 20, 0.18), 0 2px 8px rgba(38, 30, 20, 0.08);
-  --bq-scrollbar: rgba(74, 65, 52, 0.24);
-  --bq-scrollbar-hover: rgba(74, 65, 52, 0.46);
-  --bq-radius: 10px;
-  --bq-ink-stroke: #35302a;
-  --bq-seal-bg: #b83b2e;
-  --bq-seal-fg: #faf5eb;
-  --bq-font-title: "LXGW WenKai", "KaiTi", "STKaiti", "FangSong", "Songti SC", Georgia, serif;
-  --bq-font-body: "LXGW WenKai", "FangSong", "KaiTi", "Microsoft YaHei", serif;
-
-  /* Layered subtle Xuan paper edge shading */
+/* ---- 4. Warm Tea (琥珀暖茶 · 日间暖茶 / 深夜拿铁) ---- */
+.bq-skin[data-skin="warm-tea"] {
+  --bq-bg: #faf5ee;
+  --bq-bg-header: #f1e6d8;
+  --bq-surface: rgba(255, 253, 249, 0.78);
+  --bq-border: rgba(164, 108, 62, 0.25);
+  --bq-text: #241b13;
+  --bq-text-muted: #705844;
+  --bq-accent: #be5d2b;
+  --bq-accent-soft: rgba(190, 93, 43, 0.12);
+  --bq-danger: #c0392b;
+  --bq-code-bg: rgba(138, 86, 46, 0.08);
+  --bq-shadow: 0 12px 32px rgba(48, 28, 12, 0.14), 0 2px 6px rgba(48, 28, 12, 0.07);
+  --bq-scrollbar: rgba(130, 88, 54, 0.25);
+  --bq-scrollbar-hover: rgba(130, 88, 54, 0.45);
+  --bq-seal-bg: #be5d2b;
+  --bq-seal-fg: #fffaf3;
   background-image:
-    radial-gradient(ellipse at 12% 8%, rgba(255, 253, 248, 0.65) 0%, transparent 55%),
-    radial-gradient(ellipse at 92% 94%, rgba(196, 183, 158, 0.26) 0%, transparent 60%);
+    radial-gradient(ellipse at 12% 8%, rgba(255, 255, 255, 0.65) 0%, transparent 55%),
+    radial-gradient(ellipse at 90% 92%, rgba(214, 175, 136, 0.18) 0%, transparent 60%);
 }
 
-/* Ink Wash Night Variant: 松烟墨 (Songyan Night Ink) */
-.bq-skin[data-skin="ink-wash"][data-ink-variant="songyan"] {
-  --bq-bg: #1c1e20;
-  --bq-bg-header: rgba(34, 37, 40, 0.85);
-  --bq-surface: rgba(255, 250, 240, 0.045);
-  --bq-border: rgba(206, 198, 182, 0.16);
-  --bq-text: #e4ded1;
-  --bq-text-muted: #989184;
-  --bq-accent: #d45245;
-  --bq-accent-soft: rgba(212, 82, 69, 0.16);
-  --bq-code-bg: rgba(255, 248, 236, 0.07);
-  --bq-shadow: 0 18px 44px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.32);
-  --bq-ink-stroke: #cfc8ba;
-  --bq-seal-bg: #c64336;
-  --bq-seal-fg: #f7f1e5;
-
-  background-image:
-    radial-gradient(ellipse at 15% 10%, rgba(74, 82, 86, 0.18) 0%, transparent 55%),
-    radial-gradient(ellipse at 90% 92%, rgba(12, 13, 14, 0.55) 0%, transparent 65%);
+.bq-skin[data-skin="warm-tea"][data-ink-variant="night"],
+.bq-skin[data-skin="warm-tea"][data-ink-variant="songyan"] {
+  --bq-bg: #231d19;
+  --bq-bg-header: #2d2520;
+  --bq-surface: rgba(255, 244, 232, 0.055);
+  --bq-border: rgba(224, 192, 160, 0.16);
+  --bq-text: #efe6dc;
+  --bq-text-muted: #b09c8a;
+  --bq-accent: #e0824f;
+  --bq-accent-soft: rgba(224, 130, 79, 0.16);
+  --bq-code-bg: rgba(255, 240, 224, 0.075);
+  --bq-shadow: 0 16px 38px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --bq-seal-bg: #d46d3b;
+  --bq-seal-fg: #fff8f0;
+  background-image: none;
 }
 
-/* Optional Font Override for Ink Wash */
-.bq-skin[data-skin="ink-wash"][data-ink-font="song"] {
-  --bq-font-title: "Source Han Serif CN", "SimSun", "NSimSun", "Songti SC", Georgia, serif;
-  --bq-font-body: "Source Han Serif CN", "SimSun", "Microsoft YaHei", serif;
+/* Optional reading font style preference */
+.bq-skin[data-ink-font="kai"] {
+  --bq-font-title: "LXGW WenKai", "KaiTi", "STKaiti", "Segoe UI", serif;
+  --bq-font-body: "LXGW WenKai", "KaiTi", "Microsoft YaHei", sans-serif;
 }
 
-.bq-skin[data-skin="ink-wash"][data-ink-font="sans"] {
-  --bq-font-title: "Segoe UI", "Microsoft YaHei", sans-serif;
-  --bq-font-body: "Segoe UI", "Microsoft YaHei", sans-serif;
+.bq-skin[data-ink-font="song"] {
+  --bq-font-title: "Noto Serif SC", "SimSun", "Songti SC", Georgia, serif;
+  --bq-font-body: "Noto Serif SC", "SimSun", "Microsoft YaHei", serif;
 }
 
-/* Vermilion Chinese Seal Badge (朱砂小方印) */
+/* Compact Seal Badge (可用于自定义单字徽章) */
 .bq-seal-stamp {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 22px;
   height: 22px;
-  border-radius: 3px;
-  background: var(--bq-seal-bg, #b83b2e);
-  color: var(--bq-seal-fg, #faf5eb);
-  border: 1px solid rgba(255, 245, 230, 0.38);
-  box-shadow: inset 0 0 0 1px rgba(120, 20, 12, 0.35), 0 1px 2px rgba(130, 28, 18, 0.28);
+  border-radius: 5px;
+  background: var(--bq-seal-bg, var(--bq-accent));
+  color: var(--bq-seal-fg, #ffffff);
+  border: 1px solid rgba(255, 250, 245, 0.35);
   font-family: "KaiTi", "STKaiti", "SimSun", serif;
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
-  letter-spacing: 0;
-  transform: rotate(-3deg);
-  transition: transform 0.16s ease, opacity 0.16s ease;
+  transition: transform 0.14s ease, opacity 0.14s ease;
 }
 
 .bq-seal-stamp:hover {
-  transform: rotate(0deg) scale(1.06);
+  transform: scale(1.06);
 }
 
-/* Ink Wash Reminder Pulse */
+/* Reminder Pulse */
 @keyframes bq-ink-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(184, 59, 46, 0.45), var(--bq-shadow);
+    box-shadow: 0 0 0 0 rgba(31, 118, 106, 0.45), var(--bq-shadow);
   }
   50% {
-    box-shadow: 0 0 0 8px rgba(184, 59, 46, 0), var(--bq-shadow);
+    box-shadow: 0 0 0 8px rgba(31, 118, 106, 0), var(--bq-shadow);
   }
 }
 

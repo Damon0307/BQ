@@ -21,8 +21,8 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use windows::{
     arrange_desktop_notes, open_or_focus_clipboard, open_or_focus_hub, open_or_focus_note_window,
-    open_or_focus_quick_capture, start_screen_capture, toggle_all_notes, toggle_boss_key,
-    unlock_all_click_through, AppState,
+    open_or_focus_quick_capture, spawn_geometry_saver, start_screen_capture, toggle_all_notes,
+    toggle_boss_key, unlock_all_click_through, AppState,
 };
 
 pub fn reload_shortcuts(app: &tauri::AppHandle, state: &AppState) {
@@ -100,8 +100,8 @@ fn register_shortcuts(app: &tauri::AppHandle, state: &AppState) {
 fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let open_hub = MenuItem::with_id(app, "open_hub", "打开管理中心 / 全局搜索", true, None::<&str>)?;
     let quick_cap = MenuItem::with_id(app, "quick_cap", "快速记一条 (Quick Capture)", true, None::<&str>)?;
-    let new_ink = MenuItem::with_id(app, "new_ink", "新建水墨丹青便签", true, None::<&str>)?;
-    let new_note = MenuItem::with_id(app, "new_note", "新建青瓦炊烟便签", true, None::<&str>)?;
+    let new_celadon = MenuItem::with_id(app, "new_celadon", "新建青瓦炊烟便签", true, None::<&str>)?;
+    let new_tea = MenuItem::with_id(app, "new_tea", "新建琥珀暖茶便签", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let arrange_right = MenuItem::with_id(app, "arrange_right", "一键整理：靠右平铺便签", true, None::<&str>)?;
     let arrange_grid = MenuItem::with_id(app, "arrange_grid", "一键整理：网格平铺便签", true, None::<&str>)?;
@@ -118,8 +118,8 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         &[
             &open_hub,
             &quick_cap,
-            &new_ink,
-            &new_note,
+            &new_celadon,
+            &new_tea,
             &sep1,
             &arrange_right,
             &arrange_grid,
@@ -135,7 +135,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("BQ 便携便签 v0.3")
+        .tooltip("BQ 便携便签 v0.3.1")
         .on_menu_event(|app_handle, event| {
             let state = app_handle.state::<AppState>();
             match event.id.as_ref() {
@@ -145,19 +145,18 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 "quick_cap" => {
                     let _ = open_or_focus_quick_capture(app_handle);
                 }
-                "new_ink" => {
+                "new_celadon" => {
                     if let Ok(mut guard) = state.storage.lock() {
-                        if let Ok(note) = guard.create_note(Some(SkinId::InkWash), None, None) {
+                        if let Ok(note) = guard.create_note(Some(SkinId::ClassicPaper), None, None) {
                             drop(guard);
                             let _ = open_or_focus_note_window(app_handle, &note);
                             let _ = app_handle.emit("bq://notes-changed", ());
                         }
                     }
                 }
-                "new_note" => {
+                "new_tea" => {
                     if let Ok(mut guard) = state.storage.lock() {
-                        if let Ok(note) = guard.create_note(Some(SkinId::ClassicPaper), None, None)
-                        {
+                        if let Ok(note) = guard.create_note(Some(SkinId::WarmTea), None, None) {
                             drop(guard);
                             let _ = open_or_focus_note_window(app_handle, &note);
                             let _ = app_handle.emit("bq://notes-changed", ());
@@ -216,6 +215,7 @@ pub fn run() {
     let storage = StorageEngine::open(None).expect("Failed to initialize BQ portable storage");
     let notes_dir = storage.paths.notes_dir.clone();
     let storage_arc = Arc::new(Mutex::new(storage));
+    let geom_tx = spawn_geometry_saver(Arc::clone(&storage_arc));
 
     let app_state = AppState {
         storage: Arc::clone(&storage_arc),
@@ -223,6 +223,7 @@ pub fn run() {
         boss_hidden_labels: Arc::new(Mutex::new(Vec::new())),
         boss_active: Arc::new(Mutex::new(false)),
         notes_visible: Arc::new(Mutex::new(true)),
+        geom_tx,
     };
 
     tauri::Builder::default()

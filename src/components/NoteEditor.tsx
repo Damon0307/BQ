@@ -161,7 +161,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     query: string;
     startIdx: number;
   } | null>(null);
-  const isInk = skin === "ink-wash";
+  const isWarmAccent = skin === "warm-tea";
   const clampedSize = Math.min(24, Math.max(12, fontSize || 14));
 
   const filteredWikiTitles = useMemo(() => {
@@ -553,13 +553,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             className="mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition cursor-pointer"
             style={{
               borderColor: checked ? "var(--bq-accent)" : "var(--bq-text-muted)",
-              backgroundColor: checked
-                ? isInk
-                  ? "rgba(184, 59, 46, 0.14)"
-                  : "var(--bq-accent)"
-                : "transparent",
-              color: isInk ? "var(--bq-accent)" : "#fff",
-              borderRadius: isInk ? "999px" : "4px",
+              backgroundColor: checked ? "var(--bq-accent)" : "transparent",
+              color: "#fff",
+              borderRadius: isWarmAccent ? "999px" : "4px",
             }}
             aria-label={checked ? "取消完成" : "标记完成"}
           >
@@ -568,21 +564,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 <path
                   d="M2.2 6.3 L4.8 8.9 L9.8 3.2"
                   stroke="currentColor"
-                  strokeWidth={isInk ? "2.1" : "1.9"}
+                  strokeWidth="1.9"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
               </svg>
             )}
           </button>
-          <span
-            className={checked ? "line-through opacity-50" : ""}
-            style={
-              checked && isInk
-                ? { textDecorationColor: "var(--bq-accent)" }
-                : undefined
-            }
-          >
+          <span className={checked ? "line-through opacity-50" : ""}>
             {renderInline(line.text, onOpenWikiLink)}
             <CalcPill lineText={line.text} />
           </span>

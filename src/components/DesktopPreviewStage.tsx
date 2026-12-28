@@ -140,10 +140,10 @@ export const DesktopPreviewStage: React.FC = () => {
       {/* Simulated Windows Taskbar / Top Preview Bar */}
       <div className="relative z-50 flex h-10 items-center justify-between border-b border-white/10 bg-black/45 px-4 text-xs text-white/90 backdrop-blur-md">
         <div className="flex items-center gap-2.5">
-          <span className="rounded bg-[#b83b2e] px-1.5 py-0.5 font-serif font-bold text-[#faf5eb]">
+          <span className="rounded bg-[#1d7569] px-1.5 py-0.5 font-serif font-bold text-[#f5fbf8]">
             {config?.seal_char || "笺"}
           </span>
-          <span className="font-semibold">BQ v0.3 便携便签 · 桌面预览工作台</span>
+          <span className="font-semibold">BQ v0.3.1 便携便签 · 桌面预览工作台</span>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -157,19 +157,19 @@ export const DesktopPreviewStage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => void handleCreate("ink-wash")}
-            className="flex items-center gap-1 rounded-md bg-[#b83b2e] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#c94537] cursor-pointer"
-          >
-            <Plus size={12} />
-            水墨便签
-          </button>
-          <button
-            type="button"
             onClick={() => void handleCreate("classic-paper")}
             className="flex items-center gap-1 rounded-md bg-[#1f766a] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#258a7c] cursor-pointer"
           >
             <Plus size={12} />
             青瓦炊烟
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCreate("warm-tea")}
+            className="flex items-center gap-1 rounded-md bg-[#be5d2b] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#cf6a36] cursor-pointer"
+          >
+            <Plus size={12} />
+            琥珀暖茶
           </button>
           <button
             type="button"

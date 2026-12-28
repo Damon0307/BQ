@@ -110,8 +110,9 @@ const StandaloneClipboardView: React.FC = () => {
   return (
     <div
       className="bq-skin flex h-screen w-screen flex-col"
-      data-skin={config?.default_skin ?? "ink-wash"}
-      data-ink-variant={config?.default_ink_variant ?? "xuan"}
+      data-skin={config?.default_skin ?? "classic-paper"}
+      data-paper={config?.default_paper_color ?? "celadon"}
+      data-ink-variant={config?.default_ink_variant ?? "day"}
     >
       <header
         className="bq-drag-region flex h-10 shrink-0 items-center justify-between border-b px-3 text-xs font-semibold"

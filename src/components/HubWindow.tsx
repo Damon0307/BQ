@@ -45,9 +45,8 @@ import {
 import { ClipboardPanel } from "./ClipboardPanel";
 import {
   CeladonSmokeDecorations,
-  InkBrushDivider,
-  InkDecorations,
   VermilionSeal,
+  WarmTeaDecorations,
 } from "./InkDecorations";
 import { SkinPicker } from "./SkinPicker";
 import { TodoAggregateView } from "./TodoAggregateView";
@@ -61,8 +60,8 @@ interface HubWindowProps {
 }
 
 const SKIN_BADGE: Record<SkinId, { label: string; dot: string }> = {
-  "ink-wash": { label: "水墨丹青", dot: "#b83b2e" },
   "classic-paper": { label: "青瓦炊烟", dot: "#1f766a" },
+  "warm-tea": { label: "琥珀暖茶", dot: "#be5d2b" },
   "minimal-light": { label: "极简雾白", dot: "#2563eb" },
   "midnight-dark": { label: "暗夜护眼", dot: "#475569" },
 };
@@ -215,8 +214,8 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     return true;
   });
 
-  const activeSkin: SkinId = config?.default_skin ?? "ink-wash";
-  const isInk = activeSkin === "ink-wash";
+  const activeSkin: SkinId = config?.default_skin ?? "classic-paper";
+  const isWarmTea = activeSkin === "warm-tea";
   const isCeladon = activeSkin === "classic-paper";
   const sealChar = (config?.seal_char || "钉").trim().slice(0, 1) || "钉";
 
@@ -324,13 +323,13 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       className="bq-skin flex h-full w-full flex-col"
       data-skin={activeSkin}
       data-paper={config?.default_paper_color ?? "celadon"}
-      data-ink-variant={config?.default_ink_variant ?? "xuan"}
-      data-ink-font={config?.ink_font_style ?? "kai"}
+      data-ink-variant={config?.default_ink_variant ?? "day"}
+      data-ink-font={config?.ink_font_style ?? "sans"}
     >
-      {isInk && (
-        <InkDecorations
-          watermark={config?.default_ink_watermark ?? "mountain"}
-          variant={config?.default_ink_variant ?? "xuan"}
+      {isWarmTea && (
+        <WarmTeaDecorations
+          watermark={config?.default_ink_watermark ?? "leaf"}
+          variant={config?.default_ink_variant ?? "day"}
         />
       )}
       {isCeladon && (
@@ -345,12 +344,12 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         className="bq-drag-region relative z-20 flex h-12 shrink-0 items-center justify-between px-4"
         style={{
           background: "var(--bq-bg-header)",
-          borderBottom: isInk ? "none" : "1px solid var(--bq-border)",
+          borderBottom: "1px solid var(--bq-border)",
         }}
         onMouseDown={handleHeaderDrag}
       >
         <div className="flex items-center gap-2.5">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.1" />
           <div>
             <div className="flex items-center gap-2">
               <span
@@ -376,7 +375,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-0.5 text-[10px] opacity-60">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.1 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -413,22 +412,22 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
           <button
             type="button"
-            onClick={() => void handleCreateNote("ink-wash")}
+            onClick={() => void handleCreateNote("classic-paper")}
             className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-white shadow-sm transition opacity-95 hover:opacity-100 cursor-pointer"
             style={{ background: "var(--bq-accent)" }}
           >
             <Plus size={13} />
-            水墨
+            青烟
           </button>
 
           <button
             type="button"
-            onClick={() => void handleCreateNote("classic-paper")}
+            onClick={() => void handleCreateNote("warm-tea")}
             className="flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)", background: "var(--bq-surface)" }}
           >
             <Plus size={13} />
-            青烟
+            暖茶
           </button>
 
           <button
@@ -551,8 +550,6 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           )}
         </div>
       </header>
-
-      {isInk && <InkBrushDivider variant={config?.default_ink_variant} />}
 
       {/* Main Content Layout */}
       <div className="relative z-10 flex min-h-0 flex-1">
@@ -754,8 +751,8 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   {(
                     [
                       ["all", "全部"],
-                      ["ink-wash", "水墨"],
                       ["classic-paper", "青烟"],
+                      ["warm-tea", "暖茶"],
                       ["minimal-light", "雾白"],
                       ["midnight-dark", "暗夜"],
                     ] as const
@@ -1086,7 +1083,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   background: "var(--bq-surface)",
                 }}
               >
-                <h3 className="text-sm font-bold">默认皮肤与东方美学</h3>
+                <h3 className="text-sm font-bold">默认皮肤与视觉偏好</h3>
                 <SkinPicker
                   skin={config.default_skin}
                   paperColor={config.default_paper_color}
@@ -1108,13 +1105,13 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   }}
                 />
 
-                {/* Custom Vermilion Seal Engraving */}
+                {/* Custom Seal Engraving */}
                 <div
                   className="space-y-2 border-t pt-3 text-xs"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-medium opacity-80">自定义朱砂印章刻字</span>
+                    <span className="font-medium opacity-80">自定义便签印章刻字</span>
                     <div className="flex items-center gap-2">
                       <VermilionSeal char={sealChar} />
                       <input
@@ -1157,12 +1154,12 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   className="space-y-2 border-t pt-3 text-xs"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
-                  <div className="font-medium opacity-75">水墨皮肤字体韵味</div>
+                  <div className="font-medium opacity-75">便签阅读字体风格</div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {[
+                      { id: "sans", label: "现代清晰（默认）" },
                       { id: "kai", label: "楷韵（文楷/楷体）" },
                       { id: "song", label: "宋雅（宋体）" },
-                      { id: "sans", label: "现代无衬线" },
                     ].map((f) => (
                       <button
                         key={f.id}

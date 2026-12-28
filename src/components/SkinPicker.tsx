@@ -26,14 +26,14 @@ const SKINS: { id: SkinId; name: string; desc: string; swatch: string; border: s
   {
     id: "classic-paper",
     name: "青瓦炊烟",
-    desc: "田园青色·清透",
+    desc: "默认·清透青色",
     swatch: "linear-gradient(135deg, #eef5f2 0%, #c8e0d7 100%)",
     border: "#25786c",
   },
   {
     id: "minimal-light",
     name: "极简雾白",
-    desc: "Win11 雾面",
+    desc: "清爽现代白",
     swatch: "linear-gradient(135deg, #ffffff 0%, #eef2f7 100%)",
     border: "#cbd5e1",
   },
@@ -45,12 +45,11 @@ const SKINS: { id: SkinId; name: string; desc: string; swatch: string; border: s
     border: "#475569",
   },
   {
-    id: "ink-wash",
-    name: "水墨丹青",
-    desc: "中国风宣纸",
-    swatch:
-      "radial-gradient(circle at 75% 75%, rgba(184,59,46,0.35) 0%, transparent 38%), linear-gradient(135deg, #f7f2e7 0%, #e5dcc9 100%)",
-    border: "#b83b2e",
+    id: "warm-tea",
+    name: "琥珀暖茶",
+    desc: "温润阅读风",
+    swatch: "linear-gradient(135deg, #faf5ee 0%, #ebd8c2 100%)",
+    border: "#be5d2b",
   },
 ];
 
@@ -69,11 +68,10 @@ const CELADON_WATERMARKS: { id: CeladonWatermark; label: string }[] = [
   { id: "none", label: "素青" },
 ];
 
-const INK_WATERMARKS: { id: InkWatermark; label: string }[] = [
-  { id: "mountain", label: "远山" },
-  { id: "bamboo", label: "疏竹" },
-  { id: "plum", label: "墨梅" },
-  { id: "none", label: "素纸" },
+const TEA_WATERMARKS: { id: InkWatermark; label: string }[] = [
+  { id: "leaf", label: "茶枝" },
+  { id: "cup", label: "热茶" },
+  { id: "none", label: "纯色" },
 ];
 
 export const SkinPicker: React.FC<SkinPickerProps> = ({
@@ -84,8 +82,12 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
   inkWatermark,
   onChange,
 }) => {
+  const isNightTea = inkVariant === "night" || inkVariant === "songyan";
+  const currentTeaMark =
+    inkWatermark === "cup" || inkWatermark === "none" ? inkWatermark : "leaf";
+
   return (
-    <div className="bq-no-drag space-y-3 text-xs">
+    <div className="bq-no-drag space-y-2.5 text-xs">
       <div>
         <div className="mb-1.5 font-medium opacity-75">选择皮肤主题</div>
         <div className="grid grid-cols-2 gap-1.5">
@@ -117,7 +119,7 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
       </div>
 
       {skin === "classic-paper" && (
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           <div>
             <div className="mb-1.5 font-medium opacity-75">青瓦色调</div>
             <div className="flex items-center gap-2">
@@ -173,14 +175,14 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
         </div>
       )}
 
-      {skin === "ink-wash" && (
-        <div className="space-y-2.5">
+      {skin === "warm-tea" && (
+        <div className="space-y-2">
           <div>
-            <div className="mb-1.5 font-medium opacity-75">墨韵明暗</div>
+            <div className="mb-1.5 font-medium opacity-75">暖茶明暗</div>
             <div className="grid grid-cols-2 gap-1.5">
               {[
-                { id: "xuan" as InkVariant, label: "素笺 · 日间宣纸" },
-                { id: "songyan" as InkVariant, label: "松烟 · 夜间墨韵" },
+                { id: "day" as InkVariant, label: "日间暖茶", active: !isNightTea },
+                { id: "night" as InkVariant, label: "深夜拿铁", active: isNightTea },
               ].map((v) => (
                 <button
                   key={v.id}
@@ -188,10 +190,8 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
                   onClick={() => onChange({ ink_variant: v.id })}
                   className="rounded-md border px-2 py-1 text-center transition cursor-pointer"
                   style={{
-                    borderColor:
-                      inkVariant === v.id ? "var(--bq-accent)" : "var(--bq-border)",
-                    background:
-                      inkVariant === v.id ? "var(--bq-accent-soft)" : "var(--bq-surface)",
+                    borderColor: v.active ? "var(--bq-accent)" : "var(--bq-border)",
+                    background: v.active ? "var(--bq-accent-soft)" : "var(--bq-surface)",
                   }}
                 >
                   {v.label}
@@ -201,9 +201,9 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
           </div>
 
           <div>
-            <div className="mb-1.5 font-medium opacity-75">留白水墨意象</div>
-            <div className="grid grid-cols-4 gap-1">
-              {INK_WATERMARKS.map((w) => (
+            <div className="mb-1.5 font-medium opacity-75">边角点缀</div>
+            <div className="grid grid-cols-3 gap-1">
+              {TEA_WATERMARKS.map((w) => (
                 <button
                   key={w.id}
                   type="button"
@@ -211,9 +211,13 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
                   className="rounded-md border px-1.5 py-1 text-center transition cursor-pointer"
                   style={{
                     borderColor:
-                      inkWatermark === w.id ? "var(--bq-accent)" : "var(--bq-border)",
+                      currentTeaMark === w.id
+                        ? "var(--bq-accent)"
+                        : "var(--bq-border)",
                     background:
-                      inkWatermark === w.id ? "var(--bq-accent-soft)" : "var(--bq-surface)",
+                      currentTeaMark === w.id
+                        ? "var(--bq-accent-soft)"
+                        : "var(--bq-surface)",
                   }}
                 >
                   {w.label}

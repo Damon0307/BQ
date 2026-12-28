@@ -1,7 +1,7 @@
 [package]
 name = "bq-notes"
-version = "0.3.0"
-description = "BQ - Windows Portable Sticky Notes with Chinese Ink Wash Aesthetics"
+version = "0.3.1"
+description = "BQ - Windows Portable Sticky Notes with Celadon Smoke & Warm Tea Themes"
 authors = ["BQ Contributors"]
 edition = "2021"
 

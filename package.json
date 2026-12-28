@@ -1,8 +1,8 @@
 {
   "name": "bq-notes",
   "private": true,
-  "version": "0.3.0",
-  "description": "BQ - Windows Portable Sticky Notes with Chinese Ink Wash aesthetics",
+  "version": "0.3.1",
+  "description": "BQ - Windows Portable Sticky Notes with Celadon Smoke & Warm Tea themes",
   "type": "module",
   "scripts": {
     "dev": "vite",

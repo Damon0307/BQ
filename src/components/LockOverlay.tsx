@@ -57,13 +57,8 @@ export const LockOverlay: React.FC<LockOverlayProps> = ({
 
   return (
     <div
-      className="bq-no-drag absolute inset-0 z-30 flex flex-col items-center justify-center p-5 backdrop-blur-md"
-      style={{
-        background:
-          note.skin === "ink-wash"
-            ? "color-mix(in srgb, var(--bq-bg) 92%, transparent)"
-            : "color-mix(in srgb, var(--bq-bg) 88%, transparent)",
-      }}
+      className="bq-no-drag absolute inset-0 z-30 flex flex-col items-center justify-center p-5"
+      style={{ background: "var(--bq-bg)" }}
     >
       {onCancel && mode !== "unlock" && (
         <button

@@ -46,7 +46,7 @@ export const RevisionDrawer: React.FC<RevisionDrawerProps> = ({
 
   return (
     <div
-      className="bq-no-drag absolute inset-0 z-30 flex flex-col backdrop-blur-md"
+      className="bq-no-drag absolute inset-0 z-30 flex flex-col"
       style={{ background: "var(--bq-bg)" }}
     >
       <div

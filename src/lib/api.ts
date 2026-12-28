@@ -33,24 +33,24 @@ interface MockState {
 
 function createInitialMockState(): MockState {
   const now = new Date().toISOString();
-  const n1Id = "ink-welcome-01";
-  const n2Id = "paper-todo-02";
+  const n1Id = "celadon-welcome-01";
+  const n2Id = "tea-todo-02";
   const n3Id = "dark-shortcut-03";
   const n4Id = "minimal-design-04";
 
   const notes: Note[] = [
     {
       id: n1Id,
-      title: "水墨清笺 · 欢迎使用 BQ",
+      title: "青瓦炊烟 · 欢迎使用 BQ",
       content:
-        "> 纸短情长，随手记取灵感与要事。\n\n- [ ] 切换 **水墨丹青** 的「素笺 / 松烟」与远山、疏竹、墨梅水印\n- [ ] 双击标题栏「卷帘折叠」，或按住 `Ctrl + 滚轮` 调透明度\n- [ ] 点击右上角 **朱砂「钉」印** 置顶，或开启「鼠标穿透」当桌面贴纸\n- [x] 所有数据存放于同级 `./data/` 目录，U 盘拷走即带走",
-      skin: "ink-wash",
+        "> 远山淡影，炊烟袅袅，清透青色护眼又清晰。\n\n- [ ] 切换 **青瓦炊烟** 的「青烟 / 竹青 / 远黛 / 晨雾 / 浅麦」与炊烟、小桥、稻风意象\n- [ ] 双击标题栏「卷帘折叠」，或按住 `Ctrl + 滚轮` 调透明度\n- [ ] 点击右上角 **印章「钉」** 置顶，或开启「鼠标穿透」当桌面贴纸\n- [x] 所有数据存放于同级 `./data/` 目录，U 盘拷走即带走",
+      skin: "classic-paper",
       paper_color: "celadon",
       celadon_watermark: "smoke",
-      ink_variant: "xuan",
-      ink_watermark: "mountain",
+      ink_variant: "day",
+      ink_watermark: "none",
       workspace: "默认",
-      tags: ["欢迎", "水墨"],
+      tags: ["欢迎", "青瓦炊烟"],
       pinned: true,
       locked: false,
       is_unlocked: true,
@@ -62,20 +62,20 @@ function createInitialMockState(): MockState {
       bounds: { x: 40, y: 54, w: 350, h: 390 },
       archived: false,
       deleted: false,
-      file_path: "./data/notes/水墨清笺-ink01.md",
+      file_path: "./data/notes/青瓦炊烟-celadon01.md",
       created_at: now,
       updated_at: now,
     },
     {
       id: n2Id,
-      title: "青瓦炊烟 · 今日待办",
+      title: "琥珀暖茶 · 今日待办",
       content:
-        "> 远山淡影，炊烟袅袅，清透青色护眼又清晰。\n\n- [ ] 整理本周工作周报\n- [ ] 行内算式示例：= (128 * 3 + 45) / 2\n- [ ] 双链跳转试试：[[水墨清笺 · 欢迎使用 BQ]]\n- [x] 支持双向勾选回写本地 `.md` 文件",
-      skin: "classic-paper",
+        "> 泡一壶清茶，温和清晰的阅读节奏。\n\n- [ ] 整理本周工作周报\n- [ ] 行内算式示例：= (128 * 3 + 45) / 2\n- [ ] 双链跳转试试：[[青瓦炊烟 · 欢迎使用 BQ]]\n- [x] 支持双向勾选回写本地 `.md` 文件",
+      skin: "warm-tea",
       paper_color: "celadon",
-      celadon_watermark: "smoke",
-      ink_variant: "xuan",
-      ink_watermark: "none",
+      celadon_watermark: "none",
+      ink_variant: "day",
+      ink_watermark: "leaf",
       workspace: "工作",
       tags: ["待办", "工作"],
       pinned: false,
@@ -89,7 +89,7 @@ function createInitialMockState(): MockState {
       bounds: { x: 416, y: 66, w: 325, h: 345 },
       archived: false,
       deleted: false,
-      file_path: "./data/notes/青瓦炊烟-celadon02.md",
+      file_path: "./data/notes/琥珀暖茶-tea02.md",
       created_at: now,
       updated_at: now,
     },
@@ -97,11 +97,11 @@ function createInitialMockState(): MockState {
       id: n3Id,
       title: "快捷键与隐私锁",
       content:
-        "```text\nAlt+Shift+Space 全局快速捕获条（一行速记）\nAlt+Shift+N     新建桌面便签\nAlt+Shift+F     全局秒搜 / 管理中心\nAlt+Shift+A     轻量截图并贴图到桌面\nAlt+Shift+V     剪贴板历史 → 一键转便签\nAlt+Shift+Q     老板键（隐藏/恢复全部）\nAlt+Shift+T     解除所有鼠标穿透\n```\n\n- [ ] 设置中可自定义朱砂印章刻字与全局快捷键",
+        "```text\nAlt+Shift+Space 全局快速捕获条（一行速记）\nAlt+Shift+N     新建桌面便签\nAlt+Shift+F     全局秒搜 / 管理中心\nAlt+Shift+A     轻量截图并贴图到桌面\nAlt+Shift+V     剪贴板历史 → 一键转便签\nAlt+Shift+Q     老板键（隐藏/恢复全部）\nAlt+Shift+T     解除所有鼠标穿透\n```\n\n- [ ] 设置中可自定义印章刻字与全局快捷键",
       skin: "midnight-dark",
       paper_color: "ivory",
       celadon_watermark: "none",
-      ink_variant: "songyan",
+      ink_variant: "night",
       ink_watermark: "none",
       workspace: "默认",
       tags: ["效率", "快捷键"],
@@ -124,11 +124,11 @@ function createInitialMockState(): MockState {
       id: n4Id,
       title: "极简雾白 · 灵感速记",
       content:
-        "### Win11 雾面质感\n干净克制的浅色透明面板，适合白天放在桌面侧边随时查阅。\n\n- [ ] 拖到屏幕边缘自动贴边隐藏\n- [ ] 点击底栏按钮一键导出高清皮肤长图",
+        "### Win11 清爽极简\n干净克制的浅色面板，适合白天放在桌面侧边随时查阅。\n\n- [ ] 拖到屏幕边缘自动贴边隐藏\n- [ ] 点击底栏按钮一键导出高清皮肤长图",
       skin: "minimal-light",
       paper_color: "ivory",
       celadon_watermark: "none",
-      ink_variant: "xuan",
+      ink_variant: "day",
       ink_watermark: "none",
       workspace: "灵感",
       tags: ["灵感"],
@@ -155,8 +155,8 @@ function createInitialMockState(): MockState {
       {
         id: 1,
         note_id: n1Id,
-        title: "水墨清笺 · 初稿",
-        content: "> 纸短情长，随手记取灵感。\n\n- [ ] 体验水墨皮肤",
+        title: "青瓦炊烟 · 初稿",
+        content: "> 远山淡影，炊烟袅袅。\n\n- [ ] 体验青瓦炊烟默认皮肤",
         created_at: new Date(Date.now() - 3600_000).toISOString(),
       },
       {
@@ -171,7 +171,7 @@ function createInitialMockState(): MockState {
       {
         id: "rem-1",
         note_id: n2Id,
-        note_title: "青瓦炊烟 · 今日待办",
+        note_title: "琥珀暖茶 · 今日待办",
         fire_at: new Date(Date.now() + 3600_000).toISOString(),
         repeat_rule: "weekdays",
         enabled: true,
@@ -202,12 +202,12 @@ function createInitialMockState(): MockState {
     passwords: {},
     assets: {},
     config: {
-      default_skin: "ink-wash",
+      default_skin: "classic-paper",
       default_paper_color: "celadon",
       default_celadon_watermark: "smoke",
-      default_ink_variant: "xuan",
-      default_ink_watermark: "mountain",
-      ink_font_style: "kai",
+      default_ink_variant: "day",
+      default_ink_watermark: "leaf",
+      ink_font_style: "sans",
       seal_char: "钉",
       show_lunar_calendar: true,
       workspaces: ["默认", "工作", "生活", "灵感"],
@@ -217,7 +217,7 @@ function createInitialMockState(): MockState {
       clipboard_max_items: 100,
       auto_backup_enabled: true,
       auto_lock_minutes: 15,
-      acrylic_enabled: true,
+      acrylic_enabled: false,
       shortcuts: {
         new_note: "Alt+Shift+N",
         toggle_all: "Alt+Shift+S",

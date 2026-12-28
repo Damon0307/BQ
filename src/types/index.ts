@@ -2,12 +2,12 @@ export type SkinId =
   | "classic-paper"
   | "minimal-light"
   | "midnight-dark"
-  | "ink-wash";
+  | "warm-tea";
 
 export type PaperColor = "celadon" | "yellow" | "mint" | "sakura" | "sky" | "ivory";
 export type CeladonWatermark = "smoke" | "bridge" | "rice" | "none";
-export type InkVariant = "xuan" | "songyan";
-export type InkWatermark = "mountain" | "bamboo" | "plum" | "none";
+export type InkVariant = "day" | "night" | "xuan" | "songyan";
+export type InkWatermark = "leaf" | "cup" | "none" | "mountain" | "bamboo" | "plum";
 export type InkFontStyle = "kai" | "song" | "sans";
 export type EdgeDock = "none" | "top" | "left" | "right";
 export type RepeatRule = "none" | "daily" | "weekdays" | "weekly";
