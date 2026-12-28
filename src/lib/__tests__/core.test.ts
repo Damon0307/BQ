@@ -51,6 +51,9 @@ describe("markdown & todo helpers", () => {
   });
 });
 
+import { evaluateMathExpression, extractLineCalculation } from "../calc";
+import { getLunarInfo } from "../lunar";
+
 describe("revision line diff", () => {
   it("detects removed, added, and unchanged lines", () => {
     const diff = computeLineDiff("第一行\n旧内容\n第三行", "第一行\n新内容\n第三行");
@@ -60,5 +63,32 @@ describe("revision line diff", () => {
       { type: "add", text: "新内容" },
       { type: "same", text: "第三行" },
     ]);
+  });
+});
+
+describe("inline math calculator", () => {
+  it("evaluates standard and CJK arithmetic expressions safely", () => {
+    expect(evaluateMathExpression("(128 * 3 + 45) / 2")).toBe("214.5");
+    expect(evaluateMathExpression("（10 + 5） × 4 ÷ 3")).toBe("20");
+    expect(evaluateMathExpression("2 ^ 10")).toBe("1024");
+    expect(evaluateMathExpression("1 / 0")).toBeNull();
+    expect(evaluateMathExpression("alert(1)")).toBeNull();
+  });
+
+  it("extracts inline calculations from note lines", () => {
+    expect(extractLineCalculation("预算：= 128 * 3 + 45")).toEqual({
+      expr: "128 * 3 + 45",
+      result: "429",
+    });
+    expect(extractLineCalculation("普通文本 = 42")).toBeNull();
+  });
+});
+
+describe("offline lunar calendar", () => {
+  it("returns lunar date and solar term for a given date", () => {
+    const info = getLunarInfo(new Date("2026-12-22T12:00:00Z"));
+    expect(info.lunarDate.length).toBeGreaterThan(0);
+    expect(info.solarTerm).toBe("冬至");
+    expect(info.poeticHint).toContain("一阳复始");
   });
 });

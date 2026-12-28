@@ -1,14 +1,22 @@
 import React from "react";
-import { InkVariant, InkWatermark, PaperColor, SkinId } from "../types";
+import {
+  CeladonWatermark,
+  InkVariant,
+  InkWatermark,
+  PaperColor,
+  SkinId,
+} from "../types";
 
 interface SkinPickerProps {
   skin: SkinId;
   paperColor: string;
+  celadonWatermark?: string;
   inkVariant: string;
   inkWatermark: string;
   onChange: (patch: {
     skin?: SkinId;
     paper_color?: PaperColor;
+    celadon_watermark?: CeladonWatermark;
     ink_variant?: InkVariant;
     ink_watermark?: InkWatermark;
   }) => void;
@@ -54,6 +62,13 @@ const PAPER_COLORS: { id: PaperColor; label: string; color: string }[] = [
   { id: "sakura", label: "浅麦", color: "#e8dfc9" },
 ];
 
+const CELADON_WATERMARKS: { id: CeladonWatermark; label: string }[] = [
+  { id: "smoke", label: "炊烟" },
+  { id: "bridge", label: "小桥" },
+  { id: "rice", label: "稻风" },
+  { id: "none", label: "素青" },
+];
+
 const INK_WATERMARKS: { id: InkWatermark; label: string }[] = [
   { id: "mountain", label: "远山" },
   { id: "bamboo", label: "疏竹" },
@@ -64,6 +79,7 @@ const INK_WATERMARKS: { id: InkWatermark; label: string }[] = [
 export const SkinPicker: React.FC<SkinPickerProps> = ({
   skin,
   paperColor,
+  celadonWatermark = "smoke",
   inkVariant,
   inkWatermark,
   onChange,
@@ -101,23 +117,58 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
       </div>
 
       {skin === "classic-paper" && (
-        <div>
-          <div className="mb-1.5 font-medium opacity-75">便签纸色</div>
-          <div className="flex items-center gap-2">
-            {PAPER_COLORS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                title={p.label}
-                onClick={() => onChange({ paper_color: p.id })}
-                className="h-6 w-6 rounded-full border-2 transition cursor-pointer"
-                style={{
-                  backgroundColor: p.color,
-                  borderColor: paperColor === p.id ? "var(--bq-accent)" : "rgba(0,0,0,0.14)",
-                  transform: paperColor === p.id ? "scale(1.12)" : "scale(1)",
-                }}
-              />
-            ))}
+        <div className="space-y-2.5">
+          <div>
+            <div className="mb-1.5 font-medium opacity-75">青瓦色调</div>
+            <div className="flex items-center gap-2">
+              {PAPER_COLORS.map((p) => {
+                const active =
+                  paperColor === p.id ||
+                  (p.id === "celadon" && paperColor === "yellow");
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    title={p.label}
+                    onClick={() => onChange({ paper_color: p.id })}
+                    className="h-6 w-6 rounded-full border-2 transition cursor-pointer"
+                    style={{
+                      backgroundColor: p.color,
+                      borderColor: active
+                        ? "var(--bq-accent)"
+                        : "rgba(0,0,0,0.14)",
+                      transform: active ? "scale(1.12)" : "scale(1)",
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1.5 font-medium opacity-75">田园留白意象</div>
+            <div className="grid grid-cols-4 gap-1">
+              {CELADON_WATERMARKS.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => onChange({ celadon_watermark: w.id })}
+                  className="rounded-md border px-1.5 py-1 text-center transition cursor-pointer"
+                  style={{
+                    borderColor:
+                      celadonWatermark === w.id
+                        ? "var(--bq-accent)"
+                        : "var(--bq-border)",
+                    background:
+                      celadonWatermark === w.id
+                        ? "var(--bq-accent-soft)"
+                        : "var(--bq-surface)",
+                  }}
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

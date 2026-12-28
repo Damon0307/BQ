@@ -45,9 +45,11 @@ function createInitialMockState(): MockState {
       content:
         "> 纸短情长，随手记取灵感与要事。\n\n- [ ] 切换 **水墨丹青** 的「素笺 / 松烟」与远山、疏竹、墨梅水印\n- [ ] 双击标题栏「卷帘折叠」，或按住 `Ctrl + 滚轮` 调透明度\n- [ ] 点击右上角 **朱砂「钉」印** 置顶，或开启「鼠标穿透」当桌面贴纸\n- [x] 所有数据存放于同级 `./data/` 目录，U 盘拷走即带走",
       skin: "ink-wash",
-      paper_color: "yellow",
+      paper_color: "celadon",
+      celadon_watermark: "smoke",
       ink_variant: "xuan",
       ink_watermark: "mountain",
+      workspace: "默认",
       tags: ["欢迎", "水墨"],
       pinned: true,
       locked: false,
@@ -68,11 +70,13 @@ function createInitialMockState(): MockState {
       id: n2Id,
       title: "青瓦炊烟 · 今日待办",
       content:
-        "> 远山淡影，炊烟袅袅，清透青色护眼又清晰。\n\n- [ ] 整理本周工作周报\n- [ ] 试试编辑模式顶部的 **快捷格式条** 与字号 `A-/A+`\n- [ ] 点击底栏按钮一键将「已完成待办沉底」\n- [x] 支持双向勾选回写本地 `.md` 文件",
+        "> 远山淡影，炊烟袅袅，清透青色护眼又清晰。\n\n- [ ] 整理本周工作周报\n- [ ] 行内算式示例：= (128 * 3 + 45) / 2\n- [ ] 双链跳转试试：[[水墨清笺 · 欢迎使用 BQ]]\n- [x] 支持双向勾选回写本地 `.md` 文件",
       skin: "classic-paper",
       paper_color: "celadon",
+      celadon_watermark: "smoke",
       ink_variant: "xuan",
       ink_watermark: "none",
+      workspace: "工作",
       tags: ["待办", "工作"],
       pinned: false,
       locked: false,
@@ -93,11 +97,13 @@ function createInitialMockState(): MockState {
       id: n3Id,
       title: "快捷键与隐私锁",
       content:
-        "```text\nAlt+Shift+N  新建桌面便签\nAlt+Shift+F  全局秒搜 / 管理中心\nAlt+Shift+A  轻量截图并贴图到桌面\nAlt+Shift+V  剪贴板历史 → 一键转便签\nAlt+Shift+Q  老板键（隐藏/恢复全部）\nAlt+Shift+T  解除所有鼠标穿透\n```\n\n- [ ] 设置中可直接点击修改任意全局快捷键并实时生效",
+        "```text\nAlt+Shift+Space 全局快速捕获条（一行速记）\nAlt+Shift+N     新建桌面便签\nAlt+Shift+F     全局秒搜 / 管理中心\nAlt+Shift+A     轻量截图并贴图到桌面\nAlt+Shift+V     剪贴板历史 → 一键转便签\nAlt+Shift+Q     老板键（隐藏/恢复全部）\nAlt+Shift+T     解除所有鼠标穿透\n```\n\n- [ ] 设置中可自定义朱砂印章刻字与全局快捷键",
       skin: "midnight-dark",
       paper_color: "ivory",
+      celadon_watermark: "none",
       ink_variant: "songyan",
       ink_watermark: "none",
+      workspace: "默认",
       tags: ["效率", "快捷键"],
       pinned: false,
       locked: false,
@@ -118,11 +124,13 @@ function createInitialMockState(): MockState {
       id: n4Id,
       title: "极简雾白 · 灵感速记",
       content:
-        "### Win11 雾面质感\n干净克制的浅色透明面板，适合白天放在桌面侧边随时查阅。\n\n- [ ] 拖到屏幕边缘体验「贴边隐藏」\n- [ ] 在管理中心按 `#标签` 快速筛选便签",
+        "### Win11 雾面质感\n干净克制的浅色透明面板，适合白天放在桌面侧边随时查阅。\n\n- [ ] 拖到屏幕边缘自动贴边隐藏\n- [ ] 点击底栏按钮一键导出高清皮肤长图",
       skin: "minimal-light",
       paper_color: "ivory",
+      celadon_watermark: "none",
       ink_variant: "xuan",
       ink_watermark: "none",
+      workspace: "灵感",
       tags: ["灵感"],
       pinned: false,
       locked: false,
@@ -163,7 +171,7 @@ function createInitialMockState(): MockState {
       {
         id: "rem-1",
         note_id: n2Id,
-        note_title: "今日待办清单",
+        note_title: "青瓦炊烟 · 今日待办",
         fire_at: new Date(Date.now() + 3600_000).toISOString(),
         repeat_rule: "weekdays",
         enabled: true,
@@ -196,9 +204,14 @@ function createInitialMockState(): MockState {
     config: {
       default_skin: "ink-wash",
       default_paper_color: "celadon",
+      default_celadon_watermark: "smoke",
       default_ink_variant: "xuan",
       default_ink_watermark: "mountain",
       ink_font_style: "kai",
+      seal_char: "钉",
+      show_lunar_calendar: true,
+      workspaces: ["默认", "工作", "生活", "灵感"],
+      active_workspace: "全部",
       auto_start: false,
       clipboard_monitor_enabled: true,
       clipboard_max_items: 100,
@@ -209,6 +222,7 @@ function createInitialMockState(): MockState {
         new_note: "Alt+Shift+N",
         toggle_all: "Alt+Shift+S",
         quick_search: "Alt+Shift+F",
+        quick_capture: "Alt+Shift+Space",
         boss_key: "Alt+Shift+Q",
         capture_pin: "Alt+Shift+A",
         clipboard_panel: "Alt+Shift+V",
@@ -290,8 +304,13 @@ export const api = {
       content: opts?.content ?? "",
       skin: opts?.skin ?? st.config.default_skin,
       paper_color: st.config.default_paper_color,
+      celadon_watermark: st.config.default_celadon_watermark ?? "smoke",
       ink_variant: st.config.default_ink_variant,
       ink_watermark: st.config.default_ink_watermark,
+      workspace:
+        st.config.active_workspace && st.config.active_workspace !== "全部"
+          ? st.config.active_workspace
+          : "默认",
       tags: [],
       pinned: false,
       locked: false,
@@ -720,5 +739,95 @@ export const api = {
       return invoke<string>("open_portable_dir");
     }
     return loadMock().config.portable_dir;
+  },
+
+  async openQuickCapture(): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("open_quick_capture");
+    }
+  },
+
+  async quickCaptureSubmit(
+    text: string,
+    asNewNote = false,
+    openWindow?: boolean
+  ): Promise<Note> {
+    if (isTauriRuntime()) {
+      return invoke<Note>("quick_capture_submit", {
+        text,
+        asNewNote,
+        openWindow: openWindow ?? asNewNote,
+      });
+    }
+    const trimmed = text.trim();
+    const tags: string[] = [];
+    const parts: string[] = [];
+    for (const tok of trimmed.split(/\s+/)) {
+      if (tok.startsWith("#") && tok.length > 1) tags.push(tok.slice(1));
+      else parts.push(tok);
+    }
+    const clean = parts.join(" ") || trimmed;
+    if (asNewNote) {
+      const created = await this.createNote({ title: clean.slice(0, 24), content: clean });
+      return tags.length ? this.updateNote({ id: created.id, tags }) : created;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const title = `每日速记 · ${today}`;
+    const time = new Date().toTimeString().slice(0, 5);
+    const line = clean.startsWith("- [") ? clean : `- [${time}] ${clean}`;
+    const notes = await this.listNotes(false);
+    const existing = notes.find((n) => n.title === title);
+    if (existing) {
+      const mergedTags = Array.from(new Set([...existing.tags, ...tags]));
+      return this.updateNote({
+        id: existing.id,
+        content: existing.content ? `${existing.content}\n${line}` : line,
+        tags: mergedTags,
+      });
+    }
+    const created = await this.createNote({ title, content: line });
+    return this.updateNote({
+      id: created.id,
+      tags: Array.from(new Set(["速记", ...tags])),
+    });
+  },
+
+  async arrangeNotes(layout: "right" | "left" | "grid"): Promise<number> {
+    if (isTauriRuntime()) {
+      return invoke<number>("arrange_notes", { layout });
+    }
+    return 0;
+  },
+
+  async switchWorkspace(workspace: string): Promise<number> {
+    if (isTauriRuntime()) {
+      return invoke<number>("switch_workspace", { workspace });
+    }
+    const st = loadMock();
+    st.config.active_workspace = workspace;
+    saveMock(st);
+    return st.notes.filter((n) => !n.deleted && (workspace === "全部" || n.workspace === workspace)).length;
+  },
+
+  async openNoteByTitle(title: string): Promise<Note> {
+    if (isTauriRuntime()) {
+      return invoke<Note>("open_note_by_title", { title });
+    }
+    const notes = await this.listNotes(false);
+    const found = notes.find((n) => n.title.trim().toLowerCase() === title.trim().toLowerCase());
+    if (found) return found;
+    return this.createNote({ title: title.trim(), content: "" });
+  },
+
+  async saveExportedCardPng(title: string, dataBase64: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("save_exported_card_png", { title, dataBase64 });
+    }
+    // Browser preview: trigger direct PNG download
+    const a = document.createElement("a");
+    a.href = dataBase64;
+    a.download = `${title || "bq-note"}.png`;
+    a.click();
+    return `${title || "bq-note"}.png`;
   },
 };

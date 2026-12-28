@@ -55,18 +55,49 @@ impl Default for NoteBounds {
     }
 }
 
+fn default_font_size() -> u16 {
+    14
+}
+fn default_celadon_watermark() -> String {
+    "smoke".into()
+}
+fn default_workspace() -> String {
+    "默认".into()
+}
+fn default_seal_char() -> String {
+    "钉".into()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_workspaces() -> Vec<String> {
+    vec!["默认".into(), "工作".into(), "生活".into(), "灵感".into()]
+}
+fn default_active_workspace() -> String {
+    "全部".into()
+}
+fn default_quick_capture_shortcut() -> String {
+    "Alt+Shift+Space".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Note {
     pub id: String,
     pub title: String,
     pub content: String,
     pub skin: SkinId,
-    /// For classic-paper: yellow | mint | sakura | sky | ivory
+    /// For classic-paper (青瓦炊烟): celadon | mint | sky | ivory | sakura
     pub paper_color: String,
+    /// For classic-paper (青瓦炊烟): smoke | bridge | rice | none
+    #[serde(default = "default_celadon_watermark")]
+    pub celadon_watermark: String,
     /// For ink-wash: xuan (day) | songyan (night)
     pub ink_variant: String,
     /// For ink-wash: mountain | bamboo | plum | none
     pub ink_watermark: String,
+    /// Workspace/scene group name (e.g. 默认 / 工作 / 生活 / 灵感)
+    #[serde(default = "default_workspace")]
+    pub workspace: String,
     pub tags: Vec<String>,
     pub pinned: bool,
     pub locked: bool,
@@ -88,10 +119,6 @@ pub struct Note {
     pub updated_at: String,
 }
 
-fn default_font_size() -> u16 {
-    14
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NoteUpdatePayload {
     pub id: String,
@@ -99,8 +126,10 @@ pub struct NoteUpdatePayload {
     pub content: Option<String>,
     pub skin: Option<SkinId>,
     pub paper_color: Option<String>,
+    pub celadon_watermark: Option<String>,
     pub ink_variant: Option<String>,
     pub ink_watermark: Option<String>,
+    pub workspace: Option<String>,
     pub tags: Option<Vec<String>>,
     pub pinned: Option<bool>,
     pub collapsed: Option<bool>,
@@ -162,6 +191,8 @@ pub struct ShortcutConfig {
     pub new_note: String,
     pub toggle_all: String,
     pub quick_search: String,
+    #[serde(default = "default_quick_capture_shortcut")]
+    pub quick_capture: String,
     pub boss_key: String,
     pub capture_pin: String,
     pub clipboard_panel: String,
@@ -174,6 +205,7 @@ impl Default for ShortcutConfig {
             new_note: "Alt+Shift+N".into(),
             toggle_all: "Alt+Shift+S".into(),
             quick_search: "Alt+Shift+F".into(),
+            quick_capture: default_quick_capture_shortcut(),
             boss_key: "Alt+Shift+Q".into(),
             capture_pin: "Alt+Shift+A".into(),
             clipboard_panel: "Alt+Shift+V".into(),
@@ -186,10 +218,22 @@ impl Default for ShortcutConfig {
 pub struct AppConfig {
     pub default_skin: SkinId,
     pub default_paper_color: String,
+    #[serde(default = "default_celadon_watermark")]
+    pub default_celadon_watermark: String,
     pub default_ink_variant: String,
     pub default_ink_watermark: String,
     /// kai | song | sans
     pub ink_font_style: String,
+    /// Custom character engraved on the Ink Wash vermilion pin seal (default: 钉)
+    #[serde(default = "default_seal_char")]
+    pub seal_char: String,
+    /// Display local offline Lunar date & 24 Solar Terms
+    #[serde(default = "default_true")]
+    pub show_lunar_calendar: bool,
+    #[serde(default = "default_workspaces")]
+    pub workspaces: Vec<String>,
+    #[serde(default = "default_active_workspace")]
+    pub active_workspace: String,
     pub auto_start: bool,
     pub clipboard_monitor_enabled: bool,
     pub clipboard_max_items: usize,
@@ -208,9 +252,14 @@ impl Default for AppConfig {
         Self {
             default_skin: SkinId::InkWash,
             default_paper_color: "celadon".into(),
+            default_celadon_watermark: default_celadon_watermark(),
             default_ink_variant: "xuan".into(),
             default_ink_watermark: "mountain".into(),
             ink_font_style: "kai".into(),
+            seal_char: default_seal_char(),
+            show_lunar_calendar: true,
+            workspaces: default_workspaces(),
+            active_workspace: default_active_workspace(),
             auto_start: false,
             clipboard_monitor_enabled: true,
             clipboard_max_items: 100,

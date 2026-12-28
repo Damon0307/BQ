@@ -20,8 +20,9 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use windows::{
-    open_or_focus_clipboard, open_or_focus_hub, open_or_focus_note_window, start_screen_capture,
-    toggle_all_notes, toggle_boss_key, unlock_all_click_through, AppState,
+    arrange_desktop_notes, open_or_focus_clipboard, open_or_focus_hub, open_or_focus_note_window,
+    open_or_focus_quick_capture, start_screen_capture, toggle_all_notes, toggle_boss_key,
+    unlock_all_click_through, AppState,
 };
 
 pub fn reload_shortcuts(app: &tauri::AppHandle, state: &AppState) {
@@ -39,6 +40,7 @@ fn register_shortcuts(app: &tauri::AppHandle, state: &AppState) {
         (cfg.shortcuts.new_note, "new_note"),
         (cfg.shortcuts.toggle_all, "toggle_all"),
         (cfg.shortcuts.quick_search, "quick_search"),
+        (cfg.shortcuts.quick_capture, "quick_capture"),
         (cfg.shortcuts.boss_key, "boss_key"),
         (cfg.shortcuts.capture_pin, "capture_pin"),
         (cfg.shortcuts.clipboard_panel, "clipboard_panel"),
@@ -74,6 +76,9 @@ fn register_shortcuts(app: &tauri::AppHandle, state: &AppState) {
                         let _ = open_or_focus_hub(app_handle);
                         let _ = app_handle.emit("bq://focus-search", ());
                     }
+                    "quick_capture" => {
+                        let _ = open_or_focus_quick_capture(app_handle);
+                    }
                     "boss_key" => {
                         let _ = toggle_boss_key(app_handle, &app_state);
                     }
@@ -94,9 +99,12 @@ fn register_shortcuts(app: &tauri::AppHandle, state: &AppState) {
 
 fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let open_hub = MenuItem::with_id(app, "open_hub", "打开管理中心 / 全局搜索", true, None::<&str>)?;
+    let quick_cap = MenuItem::with_id(app, "quick_cap", "快速记一条 (Quick Capture)", true, None::<&str>)?;
     let new_ink = MenuItem::with_id(app, "new_ink", "新建水墨丹青便签", true, None::<&str>)?;
     let new_note = MenuItem::with_id(app, "new_note", "新建青瓦炊烟便签", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
+    let arrange_right = MenuItem::with_id(app, "arrange_right", "一键整理：靠右平铺便签", true, None::<&str>)?;
+    let arrange_grid = MenuItem::with_id(app, "arrange_grid", "一键整理：网格平铺便签", true, None::<&str>)?;
     let capture = MenuItem::with_id(app, "capture", "轻量截图贴图", true, None::<&str>)?;
     let clipboard = MenuItem::with_id(app, "clipboard", "剪贴板历史", true, None::<&str>)?;
     let unlock_ct = MenuItem::with_id(app, "unlock_ct", "解除全部鼠标穿透", true, None::<&str>)?;
@@ -109,9 +117,12 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         app,
         &[
             &open_hub,
+            &quick_cap,
             &new_ink,
             &new_note,
             &sep1,
+            &arrange_right,
+            &arrange_grid,
             &capture,
             &clipboard,
             &unlock_ct,
@@ -124,12 +135,15 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("BQ 便携便签")
+        .tooltip("BQ 便携便签 v0.3")
         .on_menu_event(|app_handle, event| {
             let state = app_handle.state::<AppState>();
             match event.id.as_ref() {
                 "open_hub" => {
                     let _ = open_or_focus_hub(app_handle);
+                }
+                "quick_cap" => {
+                    let _ = open_or_focus_quick_capture(app_handle);
                 }
                 "new_ink" => {
                     if let Ok(mut guard) = state.storage.lock() {
@@ -149,6 +163,12 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                             let _ = app_handle.emit("bq://notes-changed", ());
                         }
                     }
+                }
+                "arrange_right" => {
+                    let _ = arrange_desktop_notes(app_handle, &state, "right");
+                }
+                "arrange_grid" => {
+                    let _ = arrange_desktop_notes(app_handle, &state, "grid");
                 }
                 "capture" => {
                     let _ = start_screen_capture(app_handle, &state);
@@ -221,7 +241,7 @@ pub fn run() {
             let _ = setup_tray(app);
             register_shortcuts(&handle, &state);
 
-            // Spawn background services: .md watcher, reminder ticker, clipboard monitor
+            // Spawn background services: .md watcher, reminder + auto-relock ticker, clipboard monitor
             watcher::spawn_notes_watcher(handle.clone(), Arc::clone(&storage_arc), notes_dir);
             reminder::spawn_reminder_scheduler(handle.clone(), Arc::clone(&storage_arc));
             clipboard::spawn_clipboard_monitor(handle.clone(), Arc::clone(&storage_arc));
@@ -282,6 +302,12 @@ pub fn run() {
             commands::get_config,
             commands::save_config,
             commands::open_portable_dir,
+            commands::open_quick_capture,
+            commands::quick_capture_submit,
+            commands::arrange_notes,
+            commands::switch_workspace,
+            commands::open_note_by_title,
+            commands::save_exported_card_png,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BQ portable notes");

@@ -5,6 +5,7 @@ export type SkinId =
   | "ink-wash";
 
 export type PaperColor = "celadon" | "yellow" | "mint" | "sakura" | "sky" | "ivory";
+export type CeladonWatermark = "smoke" | "bridge" | "rice" | "none";
 export type InkVariant = "xuan" | "songyan";
 export type InkWatermark = "mountain" | "bamboo" | "plum" | "none";
 export type InkFontStyle = "kai" | "song" | "sans";
@@ -24,8 +25,10 @@ export interface Note {
   content: string;
   skin: SkinId;
   paper_color: PaperColor | string;
+  celadon_watermark: CeladonWatermark | string;
   ink_variant: InkVariant | string;
   ink_watermark: InkWatermark | string;
+  workspace: string;
   tags: string[];
   pinned: boolean;
   locked: boolean;
@@ -49,8 +52,10 @@ export interface NoteUpdatePayload {
   content?: string;
   skin?: SkinId;
   paper_color?: string;
+  celadon_watermark?: string;
   ink_variant?: string;
   ink_watermark?: string;
+  workspace?: string;
   tags?: string[];
   pinned?: boolean;
   collapsed?: boolean;
@@ -104,6 +109,7 @@ export interface ShortcutConfig {
   new_note: string;
   toggle_all: string;
   quick_search: string;
+  quick_capture: string;
   boss_key: string;
   capture_pin: string;
   clipboard_panel: string;
@@ -118,9 +124,14 @@ export interface CustomFontInfo {
 export interface AppConfig {
   default_skin: SkinId;
   default_paper_color: string;
+  default_celadon_watermark: string;
   default_ink_variant: string;
   default_ink_watermark: string;
   ink_font_style: InkFontStyle | string;
+  seal_char: string;
+  show_lunar_calendar: boolean;
+  workspaces: string[];
+  active_workspace: string;
   auto_start: boolean;
   clipboard_monitor_enabled: boolean;
   clipboard_max_items: number;

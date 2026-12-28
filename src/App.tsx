@@ -10,21 +10,25 @@ import { DesktopPreviewStage } from "./components/DesktopPreviewStage";
 import { HubWindow } from "./components/HubWindow";
 import { NoteWindow } from "./components/NoteWindow";
 import { PinImageWindow } from "./components/PinImageWindow";
+import { QuickCaptureBar } from "./components/QuickCaptureBar";
 
 const StandaloneNoteView: React.FC<{ noteId: string }> = ({ noteId }) => {
   const [note, setNote] = useState<Note | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const [allTitles, setAllTitles] = useState<string[]>([]);
   const [reminder, setReminder] = useState<Reminder | null>(null);
   const [alerting, setAlerting] = useState(false);
 
   const load = async () => {
-    const [n, cfg, rems] = await Promise.all([
+    const [n, cfg, rems, allNotes] = await Promise.all([
       api.getNote(noteId),
       api.getConfig(),
       api.listReminders(),
+      api.listNotes(false),
     ]);
     setNote(n);
     setConfig(cfg);
+    setAllTitles(allNotes.map((item) => item.title));
     setReminder(rems.find((r) => r.note_id === noteId && r.enabled) ?? null);
   };
 
@@ -38,6 +42,9 @@ const StandaloneNoteView: React.FC<{ noteId: string }> = ({ noteId }) => {
     void Promise.all([
       listen<Note>("bq://note-updated", (ev) => {
         if (ev.payload.id === noteId) setNote(ev.payload);
+      }),
+      listen("bq://notes-changed", () => {
+        void api.listNotes(false).then((list) => setAllTitles(list.map((i) => i.title)));
       }),
       listen<AppConfig>("bq://config-changed", (ev) => {
         setConfig(ev.payload);
@@ -67,6 +74,9 @@ const StandaloneNoteView: React.FC<{ noteId: string }> = ({ noteId }) => {
       <NoteWindow
         note={note}
         inkFontStyle={config?.ink_font_style}
+        sealChar={config?.seal_char}
+        workspaces={config?.workspaces}
+        allNoteTitles={allTitles}
         reminder={reminder}
         reminderAlert={alerting}
         isStandaloneWindow
@@ -164,6 +174,14 @@ export const App: React.FC = () => {
     return <StandaloneNoteView noteId={id} />;
   }
 
+  if (hash === "#quick-capture") {
+    return (
+      <div className="h-screen w-screen p-0.5">
+        <QuickCaptureBar />
+      </div>
+    );
+  }
+
   if (hash.startsWith("#pin-image")) {
     const qs = new URLSearchParams(hash.split("?")[1] ?? "");
     const asset = qs.get("asset") ?? "";
@@ -186,7 +204,6 @@ export const App: React.FC = () => {
     );
   }
 
-  // Outside Tauri (standard browser): show rich multi-note desktop preview
   return <DesktopPreviewStage />;
 };
 

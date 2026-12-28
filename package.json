@@ -1,7 +1,7 @@
 {
   "name": "bq-notes",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "BQ - Windows Portable Sticky Notes with Chinese Ink Wash aesthetics",
   "type": "module",
   "scripts": {

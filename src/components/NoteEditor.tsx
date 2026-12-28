@@ -1,6 +1,17 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Bold, CheckSquare, Clock, Code, Heading2, Minus, Quote } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Bold,
+  Calculator,
+  CheckSquare,
+  Clock,
+  Code,
+  Heading2,
+  Link2,
+  Minus,
+  Quote,
+} from "lucide-react";
 import { api } from "../lib/api";
+import { extractLineCalculation } from "../lib/calc";
 import { parseMarkdownLines, toggleTodoLineClient } from "../lib/markdown";
 import { SkinId } from "../types";
 
@@ -9,17 +20,23 @@ interface NoteEditorProps {
   skin: SkinId;
   fontSize?: number;
   mode: "edit" | "preview";
+  allNoteTitles?: string[];
   onChange: (nextContent: string) => void;
   onChangeFontSize?: (nextSize: number) => void;
+  onOpenWikiLink?: (title: string) => void;
   onToggleMode: () => void;
 }
 
 /**
- * Renders inline Markdown formatting (bold, italic, inline code, links) safely via React elements.
+ * Renders inline Markdown formatting (bold, italic, inline code, links, [[wikilinks]]) safely.
  */
-function renderInline(text: string): React.ReactNode[] {
+function renderInline(
+  text: string,
+  onOpenWikiLink?: (title: string) => void
+): React.ReactNode[] {
   const tokens: React.ReactNode[] = [];
-  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\[([^\]]+)\]\((https?:\/\/[^)]+)\)|\*[^*]+\*)/g;
+  const regex =
+    /(\[\[([^\]]+)\]\]|\*\*[^*]+\*\*|`[^`]+`|\[([^\]]+)\]\((https?:\/\/[^)]+)\)|\*[^*]+\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -29,20 +46,41 @@ function renderInline(text: string): React.ReactNode[] {
       tokens.push(text.slice(lastIndex, match.index));
     }
     const token = match[0];
-    if (token.startsWith("**") && token.endsWith("**")) {
+    if (match[2]) {
+      const targetTitle = match[2].trim();
+      tokens.push(
+        <button
+          key={key++}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenWikiLink?.(targetTitle);
+          }}
+          title={`点击跳转到便签「${targetTitle}」（不存在则自动新建）`}
+          className="mx-0.5 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[0.9em] font-medium transition hover:opacity-85 cursor-pointer"
+          style={{
+            background: "var(--bq-accent-soft)",
+            color: "var(--bq-accent)",
+          }}
+        >
+          <Link2 size={11} className="inline shrink-0" />
+          {targetTitle}
+        </button>
+      );
+    } else if (token.startsWith("**") && token.endsWith("**")) {
       tokens.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     } else if (token.startsWith("`") && token.endsWith("`")) {
       tokens.push(<code key={key++}>{token.slice(1, -1)}</code>);
-    } else if (match[2] && match[3]) {
+    } else if (match[3] && match[4]) {
       tokens.push(
         <a
           key={key++}
-          href={match[3]}
+          href={match[4]}
           target="_blank"
           rel="noreferrer"
           onClick={(e) => e.stopPropagation()}
         >
-          {match[2]}
+          {match[3]}
         </a>
       );
     } else if (token.startsWith("*") && token.endsWith("*")) {
@@ -80,18 +118,59 @@ const ResolvedImage: React.FC<{ src: string; alt: string }> = ({ src, alt }) => 
   return <img src={url} alt={alt} className="max-h-60 object-contain" />;
 };
 
+const CalcPill: React.FC<{ lineText: string }> = ({ lineText }) => {
+  const [copied, setCopied] = useState(false);
+  const calc = useMemo(() => extractLineCalculation(lineText), [lineText]);
+  if (!calc) return null;
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        void api.copyTextToClipboard(calc.result);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1100);
+      }}
+      title="点击复制计算结果"
+      className="ml-2 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[0.82em] font-semibold transition hover:opacity-90 cursor-pointer"
+      style={{
+        borderColor: "var(--bq-accent)",
+        background: "var(--bq-accent-soft)",
+        color: "var(--bq-accent)",
+      }}
+    >
+      <Calculator size={10} />
+      {copied ? "已复制" : `= ${calc.result}`}
+    </button>
+  );
+};
+
 export const NoteEditor: React.FC<NoteEditorProps> = ({
   content,
   skin,
   fontSize = 14,
   mode,
+  allNoteTitles = [],
   onChange,
   onChangeFontSize,
+  onOpenWikiLink,
   onToggleMode,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [wikiSuggest, setWikiSuggest] = useState<{
+    query: string;
+    startIdx: number;
+  } | null>(null);
   const isInk = skin === "ink-wash";
   const clampedSize = Math.min(24, Math.max(12, fontSize || 14));
+
+  const filteredWikiTitles = useMemo(() => {
+    if (!wikiSuggest) return [];
+    const q = wikiSuggest.query.trim().toLowerCase();
+    return allNoteTitles
+      .filter((t) => t && (!q || t.toLowerCase().includes(q)))
+      .slice(0, 6);
+  }, [wikiSuggest, allNoteTitles]);
 
   const insertSnippet = (before: string, after = "", placeholder = "") => {
     const el = textareaRef.current;
@@ -131,6 +210,61 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     insertSnippet(`[${stamp}] `);
   };
 
+  const evaluateCurrentLine = () => {
+    const el = textareaRef.current;
+    const pos = el?.selectionStart ?? content.length;
+    const lineStart = content.lastIndexOf("\n", pos - 1) + 1;
+    const lineEndIdx = content.indexOf("\n", pos);
+    const lineEnd = lineEndIdx === -1 ? content.length : lineEndIdx;
+    const line = content.slice(lineStart, lineEnd);
+    const calc = extractLineCalculation(line);
+    if (!calc) {
+      // Insert a calculator prompt if current line isn't an expression yet
+      insertSnippet("= ", "", "128 * 3");
+      return;
+    }
+    const stripped = line.replace(/\s*=\s*[-0-9.]+\s*$/, "");
+    const evaluatedLine = `${stripped} = ${calc.result}`;
+    const next = content.slice(0, lineStart) + evaluatedLine + content.slice(lineEnd);
+    onChange(next);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      el.selectionStart = el.selectionEnd = lineStart + evaluatedLine.length;
+    });
+  };
+
+  const handleTextChange = (nextVal: string, cursorPos: number) => {
+    onChange(nextVal);
+    // Detect `[[` wikilink autocomplete trigger
+    const before = nextVal.slice(0, cursorPos);
+    const openIdx = before.lastIndexOf("[[");
+    if (openIdx >= 0) {
+      const afterOpen = before.slice(openIdx + 2);
+      if (!afterOpen.includes("]]") && !afterOpen.includes("\n")) {
+        setWikiSuggest({ query: afterOpen, startIdx: openIdx });
+        return;
+      }
+    }
+    setWikiSuggest(null);
+  };
+
+  const applyWikiSuggestion = (title: string) => {
+    if (!wikiSuggest) return;
+    const el = textareaRef.current;
+    const end = el?.selectionStart ?? content.length;
+    const inserted = `[[${title}]]`;
+    const next = content.slice(0, wikiSuggest.startIdx) + inserted + content.slice(end);
+    onChange(next);
+    setWikiSuggest(null);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      const pos = wikiSuggest.startIdx + inserted.length;
+      el.selectionStart = el.selectionEnd = pos;
+    });
+  };
+
   const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -162,6 +296,16 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (wikiSuggest && e.key === "Escape") {
+      e.preventDefault();
+      setWikiSuggest(null);
+      return;
+    }
+    if (wikiSuggest && e.key === "Enter" && filteredWikiTitles.length > 0) {
+      e.preventDefault();
+      applyWikiSuggestion(filteredWikiTitles[0]);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       const el = e.currentTarget;
       const pos = el.selectionStart;
@@ -192,7 +336,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   if (mode === "edit") {
     return (
       <div className="relative flex h-full flex-col">
-        {/* Quick Markdown Formatting & Font Size Toolbar */}
+        {/* Quick Markdown Formatting, Calculator & Font Size Toolbar */}
         <div
           className="bq-no-drag flex shrink-0 items-center justify-between gap-1 border-b px-2 py-1 text-[11px]"
           style={{
@@ -244,6 +388,22 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => insertSnippet("[[", "]]", "")}
+              title="插入便签双链 [[标题]]"
+              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+            >
+              <Link2 size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={evaluateCurrentLine}
+              title="行内计算当前行算式（例如 = 128*3+45）"
+              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+            >
+              <Calculator size={12} />
+            </button>
+            <button
+              type="button"
               onClick={() => insertSnippet("\n---\n")}
               title="分割线"
               className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
@@ -286,10 +446,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         <textarea
           ref={textareaRef}
           value={content}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => handleTextChange(e.target.value, e.target.selectionStart)}
           onPaste={handlePaste}
           onKeyDown={handleKeyDown}
-          placeholder="写点什么... 支持 Markdown、- [ ] 待办清单，或 Ctrl+V 直接粘贴截图"
+          placeholder="写点什么... 支持 Markdown、- [ ] 待办、= 算式速算、[[双链]] 与 Ctrl+V 贴图"
           className="h-full w-full flex-1 resize-none bg-transparent px-3.5 py-2.5 leading-[1.7] outline-none placeholder:opacity-45"
           style={{
             color: "var(--bq-text)",
@@ -298,11 +458,42 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           }}
           spellCheck={false}
         />
+
+        {/* Inline [[Wikilink]] Autocomplete Popover */}
+        {wikiSuggest && filteredWikiTitles.length > 0 && (
+          <div
+            className="bq-no-drag absolute right-3 bottom-3 left-3 z-30 rounded-lg border p-1.5 text-xs shadow-xl"
+            style={{
+              background: "var(--bq-bg)",
+              borderColor: "var(--bq-accent)",
+            }}
+          >
+            <div className="mb-1 flex items-center gap-1 px-1.5 text-[10px] opacity-65">
+              <Link2 size={10} />
+              插入双链便签（回车选中 / Esc 关闭）
+            </div>
+            <div className="max-h-32 space-y-0.5 overflow-y-auto">
+              {filteredWikiTitles.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyWikiSuggestion(t);
+                  }}
+                  className="block w-full truncate rounded px-2 py-1 text-left transition hover:bg-black/10 cursor-pointer"
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
-  // Interactive Markdown Preview
+  // Interactive Markdown Preview (clickable checkboxes + wikilinks + inline calc pills + images)
   const parsed = parseMarkdownLines(content);
   const renderedBlocks: React.ReactNode[] = [];
   let inCode = false;
@@ -392,7 +583,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 : undefined
             }
           >
-            {renderInline(line.text)}
+            {renderInline(line.text, onOpenWikiLink)}
+            <CalcPill lineText={line.text} />
           </span>
         </label>
       );
@@ -412,18 +604,18 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
     if (line.kind === "heading") {
       if (line.level === 1) {
-        renderedBlocks.push(<h1 key={`h-${idx}`}>{renderInline(line.text)}</h1>);
+        renderedBlocks.push(<h1 key={`h-${idx}`}>{renderInline(line.text, onOpenWikiLink)}</h1>);
       } else if (line.level === 2) {
-        renderedBlocks.push(<h2 key={`h-${idx}`}>{renderInline(line.text)}</h2>);
+        renderedBlocks.push(<h2 key={`h-${idx}`}>{renderInline(line.text, onOpenWikiLink)}</h2>);
       } else {
-        renderedBlocks.push(<h3 key={`h-${idx}`}>{renderInline(line.text)}</h3>);
+        renderedBlocks.push(<h3 key={`h-${idx}`}>{renderInline(line.text, onOpenWikiLink)}</h3>);
       }
       return;
     }
 
     if (line.kind === "quote") {
       renderedBlocks.push(
-        <blockquote key={`q-${idx}`}>{renderInline(line.text)}</blockquote>
+        <blockquote key={`q-${idx}`}>{renderInline(line.text, onOpenWikiLink)}</blockquote>
       );
       return;
     }
@@ -435,7 +627,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full opacity-60"
             style={{ background: "var(--bq-accent)" }}
           />
-          <span>{renderInline(line.text)}</span>
+          <span>
+            {renderInline(line.text, onOpenWikiLink)}
+            <CalcPill lineText={line.text} />
+          </span>
         </div>
       );
       return;
@@ -443,7 +638,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
     renderedBlocks.push(
       <p key={`p-${idx}`} className="my-0.5">
-        {renderInline(line.text)}
+        {renderInline(line.text, onOpenWikiLink)}
+        <CalcPill lineText={line.text} />
       </p>
     );
   });

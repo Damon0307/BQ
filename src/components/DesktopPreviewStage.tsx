@@ -1,13 +1,14 @@
-import React, { useEffect, useRef, useState } from "react";
-import { EyeOff, Ghost, LayoutGrid, Plus, RotateCcw } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { EyeOff, Ghost, LayoutGrid, PanelRight, Plus, RotateCcw, Zap } from "lucide-react";
 import { api } from "../lib/api";
 import { AppConfig, Note, Reminder, SkinId } from "../types";
 import { HubWindow } from "./HubWindow";
 import { NoteWindow } from "./NoteWindow";
+import { QuickCaptureBar } from "./QuickCaptureBar";
 
 /**
  * Interactive multi-note Windows desktop simulation used ONLY when running in a standard web browser
- * (outside Tauri desktop runtime) so all 4 skins and floating sticky notes can be previewed live.
+ * (outside Tauri desktop runtime) so all 4 skins and v0.3.0 workflows can be previewed live.
  */
 export const DesktopPreviewStage: React.FC = () => {
   const [notes, setNotes] = useState<Note[]>([]);
@@ -15,6 +16,7 @@ export const DesktopPreviewStage: React.FC = () => {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [openNoteIds, setOpenNoteIds] = useState<string[]>([]);
   const [showHub, setShowHub] = useState(false);
+  const [showQuickCapture, setShowQuickCapture] = useState(false);
   const [bossHidden, setBossHidden] = useState(false);
   const [zOrder, setZOrder] = useState<string[]>([]);
 
@@ -98,6 +100,33 @@ export const DesktopPreviewStage: React.FC = () => {
     bringToFront(created.id);
   };
 
+  const handleArrangePreview = () => {
+    const gap = 16;
+    const cardW = 335;
+    const cardH = 340;
+    const startX = Math.max(16, window.innerWidth - cardW - gap);
+    let idx = 0;
+    setNotes((prev) =>
+      prev.map((n) => {
+        if (!openNoteIds.includes(n.id)) return n;
+        const perCol = Math.max(1, Math.floor((window.innerHeight - 64) / (cardH + gap)));
+        const col = Math.floor(idx / perCol);
+        const row = idx % perCol;
+        idx++;
+        return {
+          ...n,
+          bounds: {
+            x: Math.max(16, startX - col * (cardW + gap)),
+            y: 52 + row * (cardH + gap),
+            w: cardW,
+            h: cardH,
+          },
+        };
+      })
+    );
+  };
+
+  const allNoteTitles = useMemo(() => notes.map((n) => n.title), [notes]);
   const visibleNotes = notes.filter((n) => openNoteIds.includes(n.id));
 
   return (
@@ -112,15 +141,20 @@ export const DesktopPreviewStage: React.FC = () => {
       <div className="relative z-50 flex h-10 items-center justify-between border-b border-white/10 bg-black/45 px-4 text-xs text-white/90 backdrop-blur-md">
         <div className="flex items-center gap-2.5">
           <span className="rounded bg-[#b83b2e] px-1.5 py-0.5 font-serif font-bold text-[#faf5eb]">
-            笺
+            {config?.seal_char || "笺"}
           </span>
-          <span className="font-semibold">BQ Windows 便携便签 · 桌面预览工作台</span>
-          <span className="hidden text-[11px] text-white/55 md:inline">
-            支持拖拽便签、Ctrl+滚轮调透明、双击标题栏折叠、4大皮肤即时切换
-          </span>
+          <span className="font-semibold">BQ v0.3 便携便签 · 桌面预览工作台</span>
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowQuickCapture(true)}
+            className="flex items-center gap-1 rounded-md bg-white/15 px-2.5 py-1 text-[11px] hover:bg-white/25 cursor-pointer"
+          >
+            <Zap size={12} />
+            快速捕获
+          </button>
           <button
             type="button"
             onClick={() => void handleCreate("ink-wash")}
@@ -136,6 +170,15 @@ export const DesktopPreviewStage: React.FC = () => {
           >
             <Plus size={12} />
             青瓦炊烟
+          </button>
+          <button
+            type="button"
+            onClick={handleArrangePreview}
+            className="flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[11px] hover:bg-white/20 cursor-pointer"
+            title="一键靠右整齐平铺"
+          >
+            <PanelRight size={12} />
+            整理
           </button>
           <button
             type="button"
@@ -155,7 +198,7 @@ export const DesktopPreviewStage: React.FC = () => {
             className="flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[11px] hover:bg-white/20 cursor-pointer"
           >
             <EyeOff size={12} />
-            {bossHidden ? "恢复显示" : "老板键"}
+            {bossHidden ? "恢复" : "老板键"}
           </button>
           <button
             type="button"
@@ -192,7 +235,11 @@ export const DesktopPreviewStage: React.FC = () => {
               bringToFront(note.id);
               void loadAll();
             }}
-            onSwitchToDesktopStage={() => setShowHub(false)}
+            onSwitchToDesktopStage={() => {
+              setShowHub(false);
+              void loadAll();
+            }}
+            onOpenQuickCapturePreview={() => setShowQuickCapture(true)}
           />
         </div>
       ) : (
@@ -217,6 +264,9 @@ export const DesktopPreviewStage: React.FC = () => {
                 <NoteWindow
                   note={note}
                   inkFontStyle={config?.ink_font_style}
+                  sealChar={config?.seal_char}
+                  workspaces={config?.workspaces}
+                  allNoteTitles={allNoteTitles}
                   reminder={rem}
                   onUpdated={(updated) => {
                     setNotes((prev) =>
@@ -226,6 +276,15 @@ export const DesktopPreviewStage: React.FC = () => {
                   onDeleted={(id) => {
                     setNotes((prev) => prev.filter((n) => n.id !== id));
                     setOpenNoteIds((prev) => prev.filter((x) => x !== id));
+                  }}
+                  onOpenLinkedNote={(target) => {
+                    setNotes((prev) =>
+                      prev.some((n) => n.id === target.id) ? prev : [target, ...prev]
+                    );
+                    setOpenNoteIds((prev) =>
+                      prev.includes(target.id) ? prev : [...prev, target.id]
+                    );
+                    bringToFront(target.id);
                   }}
                   onReminderSaved={(saved) =>
                     setReminders((prev) => [
@@ -252,6 +311,31 @@ export const DesktopPreviewStage: React.FC = () => {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Spotlight Quick Capture Modal in Preview Mode */}
+      {showQuickCapture && (
+        <div
+          className="fixed inset-0 z-[70] flex items-start justify-center bg-black/45 pt-24 backdrop-blur-xs"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowQuickCapture(false);
+          }}
+        >
+          <div className="h-32 w-[560px] max-w-[92vw]">
+            <QuickCaptureBar
+              onCaptured={(note) => {
+                setShowQuickCapture(false);
+                void loadAll().then(() => {
+                  setOpenNoteIds((prev) =>
+                    prev.includes(note.id) ? prev : [...prev, note.id]
+                  );
+                  bringToFront(note.id);
+                });
+              }}
+              onClose={() => setShowQuickCapture(false)}
+            />
+          </div>
         </div>
       )}
     </div>

@@ -9,6 +9,7 @@ import {
   Eye,
   Ghost,
   History,
+  ImageDown,
   Lock,
   Palette,
   PanelTop,
@@ -22,6 +23,7 @@ import {
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isTauriRuntime } from "../lib/api";
+import { renderNoteCardPngDataUrl } from "../lib/exportCard";
 import { getTodoStats, sortCompletedTodosToBottom } from "../lib/markdown";
 import { InkFontStyle, Note, NoteUpdatePayload, Reminder } from "../types";
 import {
@@ -40,11 +42,15 @@ import { SkinPicker } from "./SkinPicker";
 interface NoteWindowProps {
   note: Note;
   inkFontStyle?: InkFontStyle | string;
+  sealChar?: string;
+  workspaces?: string[];
+  allNoteTitles?: string[];
   reminder?: Reminder | null;
   reminderAlert?: boolean;
   isStandaloneWindow?: boolean;
   onUpdated: (updated: Note) => void;
   onDeleted: (id: string) => void;
+  onOpenLinkedNote?: (note: Note) => void;
   onReminderSaved?: (rem: Reminder) => void;
   onReminderDeleted?: (id: string) => void;
   onClosePreview?: () => void;
@@ -54,11 +60,15 @@ interface NoteWindowProps {
 export const NoteWindow: React.FC<NoteWindowProps> = ({
   note,
   inkFontStyle = "kai",
+  sealChar = "钉",
+  workspaces = ["默认", "工作", "生活", "灵感"],
+  allNoteTitles = [],
   reminder,
   reminderAlert = false,
   isStandaloneWindow = false,
   onUpdated,
   onDeleted,
+  onOpenLinkedNote,
   onReminderSaved,
   onReminderDeleted,
   onClosePreview,
@@ -76,12 +86,14 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const [showTagInput, setShowTagInput] = useState(false);
   const [tagDraft, setTagDraft] = useState("");
   const [copiedMd, setCopiedMd] = useState(false);
+  const [exportedHint, setExportedHint] = useState("");
   const [lockModal, setLockModal] = useState<"set-lock" | "remove-lock" | null>(null);
   const [dockPeeking, setDockPeeking] = useState(false);
 
   const saveTimerRef = useRef<number | null>(null);
   const isInk = note.skin === "ink-wash";
   const isCeladon = note.skin === "classic-paper";
+  const pinSealText = (sealChar || "钉").trim().slice(0, 1) || "钉";
 
   const todoStats = useMemo(() => getTodoStats(content), [content]);
 
@@ -182,6 +194,25 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     window.setTimeout(() => setCopiedMd(false), 1400);
   };
 
+  const handleExportPngCard = async () => {
+    try {
+      const dataUrl = renderNoteCardPngDataUrl(
+        { ...note, title, content },
+        pinSealText
+      );
+      await api.saveExportedCardPng(title || "bq-note", dataUrl);
+      setExportedHint(isTauriRuntime() ? "已存至 ./data/exports/" : "长图已下载");
+      window.setTimeout(() => setExportedHint(""), 2200);
+    } catch (err) {
+      console.error("Failed to export card:", err);
+    }
+  };
+
+  const handleOpenWikiLink = async (targetTitle: string) => {
+    const target = await api.openNoteByTitle(targetTitle);
+    onOpenLinkedNote?.(target);
+  };
+
   const handleClose = async () => {
     if (isStandaloneWindow && isTauriRuntime()) {
       await getCurrentWindow().close();
@@ -217,7 +248,12 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           variant={note.ink_variant}
         />
       )}
-      {isCeladon && <CeladonSmokeDecorations tone={note.paper_color} />}
+      {isCeladon && (
+        <CeladonSmokeDecorations
+          tone={note.paper_color}
+          watermark={note.celadon_watermark || "smoke"}
+        />
+      )}
 
       {/* Custom Frameless Title Bar */}
       <header
@@ -232,7 +268,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {isInk ? (
             <VermilionSeal
-              char="钉"
+              char={pinSealText}
               title={note.pinned ? "已置顶（点击取消）" : "点击置顶桌面"}
               active={note.pinned}
               onClick={() => void commitUpdate({ pinned: !note.pinned })}
@@ -286,6 +322,20 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             }}
             placeholder="无标题便签"
           />
+
+          {/* Collapsed Todo Progress Summary Pill */}
+          {note.collapsed && todoStats.total > 0 && (
+            <span
+              className="shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+              style={{
+                background: "var(--bq-accent-soft)",
+                color: "var(--bq-accent)",
+              }}
+              title="待办完成进度"
+            >
+              {todoStats.done}/{todoStats.total}
+            </span>
+          )}
         </div>
 
         {/* Compact Action Controls */}
@@ -293,7 +343,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           <button
             type="button"
             onClick={() => setMode((m) => (m === "edit" ? "preview" : "edit"))}
-            title={mode === "edit" ? "切换预览 / 勾选待办" : "切换编辑源码（含格式工具条）"}
+            title={mode === "edit" ? "切换预览 / 勾选待办与双链" : "切换编辑源码（含格式与计算条）"}
             className="rounded p-1 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
           >
             {mode === "edit" ? <Eye size={13} /> : <Pencil size={13} />}
@@ -305,7 +355,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
               setShowSkinPicker((v) => !v);
               setShowReminder(false);
             }}
-            title="更换皮肤与字号/透明度"
+            title="皮肤、分组、字号与透明度"
             className="rounded p-1 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
             style={showSkinPicker ? { color: "var(--bq-accent)", opacity: 1 } : undefined}
           >
@@ -358,10 +408,10 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       {/* Dry-brush ink divider for Ink Wash skin */}
       {isInk && !note.collapsed && <InkBrushDivider variant={note.ink_variant} />}
 
-      {/* Skin + Opacity + Font Size Popover */}
+      {/* Skin + Workspace + Font Size + Opacity Popover */}
       {showSkinPicker && !note.collapsed && (
         <div
-          className="bq-no-drag absolute top-11 right-2.5 z-40 w-64 rounded-xl border p-3 shadow-xl"
+          className="bq-no-drag absolute top-11 right-2.5 z-40 max-h-[82%] w-64 overflow-y-auto rounded-xl border p-3 shadow-xl"
           style={{
             background: "var(--bq-bg)",
             borderColor: "var(--bq-border)",
@@ -370,14 +420,46 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           <SkinPicker
             skin={note.skin}
             paperColor={note.paper_color}
+            celadonWatermark={note.celadon_watermark || "smoke"}
             inkVariant={note.ink_variant}
             inkWatermark={note.ink_watermark}
             onChange={(patch) => void commitUpdate(patch)}
           />
+
           <div
-            className="mt-3 space-y-2 border-t pt-2.5 text-xs"
+            className="mt-3 space-y-2.5 border-t pt-2.5 text-xs"
             style={{ borderColor: "var(--bq-border)" }}
           >
+            <div>
+              <div className="mb-1 opacity-75">所属桌面分组</div>
+              <div className="flex flex-wrap gap-1">
+                {workspaces.map((ws) => (
+                  <button
+                    key={ws}
+                    type="button"
+                    onClick={() => void commitUpdate({ workspace: ws })}
+                    className="rounded-md border px-2 py-0.5 text-[11px] transition cursor-pointer"
+                    style={{
+                      borderColor:
+                        (note.workspace || "默认") === ws
+                          ? "var(--bq-accent)"
+                          : "var(--bq-border)",
+                      background:
+                        (note.workspace || "默认") === ws
+                          ? "var(--bq-accent-soft)"
+                          : "var(--bq-surface)",
+                      color:
+                        (note.workspace || "默认") === ws
+                          ? "var(--bq-accent)"
+                          : "var(--bq-text)",
+                    }}
+                  >
+                    {ws}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div>
               <div className="mb-1 flex items-center justify-between opacity-75">
                 <span>正文清晰字号</span>
@@ -433,7 +515,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             <PomodoroBar skin={note.skin} onClose={() => setShowPomodoro(false)} />
           )}
 
-          {/* Compact Tags Strip (shown if tags exist or adding a tag) */}
+          {/* Compact Tags Strip */}
           {(note.tags.length > 0 || showTagInput) && (
             <div
               className="bq-no-drag relative z-10 flex flex-wrap items-center gap-1 px-3 pt-1.5 text-[11px]"
@@ -493,11 +575,13 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
               skin={note.skin}
               fontSize={note.font_size || 14}
               mode={mode}
+              allNoteTitles={allNoteTitles}
               onChange={(next) => {
                 setContent(next);
                 scheduleContentSave(title, next);
               }}
               onChangeFontSize={(sz) => void commitUpdate({ font_size: sz })}
+              onOpenWikiLink={(t) => void handleOpenWikiLink(t)}
               onToggleMode={() => setMode((m) => (m === "edit" ? "preview" : "edit"))}
             />
           </div>
@@ -530,7 +614,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCycleEdgeDock()}
-                title="切换屏幕贴边隐藏（无 / 顶 / 左 / 右）"
+                title="拖近屏幕边缘会自动贴边，也可手动切换（无/顶/左/右）"
                 className="flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-black/10 cursor-pointer"
                 style={
                   note.edge_dock !== "none"
@@ -570,6 +654,21 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             </div>
 
             <div className="flex items-center gap-0.5">
+              {exportedHint ? (
+                <span className="px-1 text-[10px]" style={{ color: "var(--bq-accent)" }}>
+                  {exportedHint}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleExportPngCard()}
+                  title="一键导出高清皮肤长图 (PNG)"
+                  className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
+                >
+                  <ImageDown size={12} />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setShowTagInput(true)}

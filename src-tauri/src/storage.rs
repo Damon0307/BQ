@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use uuid::Uuid;
 
 pub struct StorageEngine {
@@ -22,6 +23,8 @@ pub struct StorageEngine {
     conn: Connection,
     /// In-memory session keys for currently unlocked encrypted notes (never persisted to disk).
     unlocked_passwords: HashMap<String, String>,
+    /// Tracks last access time of unlocked notes for idle auto-relock.
+    unlocked_at: HashMap<String, Instant>,
     /// Tracks recent hashes written by BQ itself so the filesystem watcher avoids redundant reloads.
     known_hashes: HashMap<String, String>,
 }
@@ -44,8 +47,10 @@ impl StorageEngine {
                 content TEXT NOT NULL,
                 skin TEXT NOT NULL,
                 paper_color TEXT NOT NULL,
+                celadon_watermark TEXT NOT NULL DEFAULT 'smoke',
                 ink_variant TEXT NOT NULL,
                 ink_watermark TEXT NOT NULL,
+                workspace TEXT NOT NULL DEFAULT '默认',
                 tags_json TEXT NOT NULL,
                 pinned INTEGER NOT NULL DEFAULT 0,
                 locked INTEGER NOT NULL DEFAULT 0,
@@ -116,9 +121,17 @@ impl StorageEngine {
         )
         .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))?;
 
-        // Backward-compatible migration for v0.1.0 databases
+        // Backward-compatible migrations for v0.1.0 / v0.2.0 databases
         let _ = conn.execute(
             "ALTER TABLE notes_meta ADD COLUMN font_size INTEGER NOT NULL DEFAULT 14",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE notes_meta ADD COLUMN celadon_watermark TEXT NOT NULL DEFAULT 'smoke'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE notes_meta ADD COLUMN workspace TEXT NOT NULL DEFAULT '默认'",
             [],
         );
 
@@ -126,6 +139,7 @@ impl StorageEngine {
             paths,
             conn,
             unlocked_passwords: HashMap::new(),
+            unlocked_at: HashMap::new(),
             known_hashes: HashMap::new(),
         };
 
@@ -225,8 +239,10 @@ impl StorageEngine {
                 content: "> 纸短情长，随手记取灵感与要事。\n\n- [ ] 体验 **水墨丹青** 的「素笺 / 松烟」与远山疏竹水印\n- [ ] 尝试双击标题栏「卷帘折叠」与 `Ctrl + 滚轮` 调透明度\n- [ ] 点击右上角 **朱砂「钉」印** 置顶便签，或开启「鼠标穿透」当桌面贴纸\n- [x] 所有数据已保存在同级 `./data/` 目录，U 盘拷走即带走".into(),
                 skin: SkinId::InkWash,
                 paper_color: "celadon".into(),
+                celadon_watermark: "smoke".into(),
                 ink_variant: "xuan".into(),
                 ink_watermark: "mountain".into(),
+                workspace: "默认".into(),
                 tags: vec!["欢迎".into(), "水墨".into()],
                 pinned: true,
                 locked: false,
@@ -251,11 +267,13 @@ impl StorageEngine {
             Note {
                 id: Uuid::new_v4().to_string(),
                 title: "青瓦炊烟 · 今日待办".into(),
-                content: "> 远山淡影，炊烟袅袅，把今天要做的事清清爽爽理一遍。\n\n- [ ] 整理本周工作重点\n- [ ] 试试顶部工具条调节 **字号 A-/A+** 或添加 `#标签`\n- [ ] 点击底栏按钮一键将「已完成待办沉底」\n- [x] 勾选任务可直接双向同步回本地 `.md` 文件".into(),
+                content: "> 远山淡影，炊烟袅袅，把今天要做的事清清爽爽理一遍。\n\n- [ ] 整理本周工作重点\n- [ ] 试试行内算式：= (128 * 3 + 45) / 2\n- [ ] 输入 `[[水墨清笺 · 欢迎使用 BQ]]` 可双链互跳\n- [x] 勾选任务可直接双向同步回本地 `.md` 文件".into(),
                 skin: SkinId::ClassicPaper,
                 paper_color: "celadon".into(),
+                celadon_watermark: "smoke".into(),
                 ink_variant: "xuan".into(),
                 ink_watermark: "none".into(),
+                workspace: "工作".into(),
                 tags: vec!["待办".into(), "工作".into()],
                 pinned: false,
                 locked: false,
@@ -280,11 +298,13 @@ impl StorageEngine {
             Note {
                 id: Uuid::new_v4().to_string(),
                 title: "快捷键与效率速查".into(),
-                content: "```text\nAlt+Shift+N  新建桌面便签\nAlt+Shift+F  全局秒搜 / 管理中心\nAlt+Shift+A  轻量截图并贴图到桌面\nAlt+Shift+V  剪贴板历史 → 一键转便签\nAlt+Shift+Q  老板键（瞬间隐藏/恢复全部）\nAlt+Shift+T  解除所有便签鼠标穿透\n```\n\n- [ ] 可在设置中随时自定义快捷键并即时生效".into(),
+                content: "```text\nAlt+Shift+Space 全局快速捕获条（一行速记）\nAlt+Shift+N     新建桌面便签\nAlt+Shift+F     全局秒搜 / 管理中心\nAlt+Shift+A     轻量截图并贴图到桌面\nAlt+Shift+V     剪贴板历史 → 一键转便签\nAlt+Shift+Q     老板键（隐藏/恢复全部）\nAlt+Shift+T     解除所有便签鼠标穿透\n```\n\n- [ ] 可在设置中自定义朱砂印章刻字与全局快捷键".into(),
                 skin: SkinId::MidnightDark,
                 paper_color: "ivory".into(),
+                celadon_watermark: "none".into(),
                 ink_variant: "songyan".into(),
                 ink_watermark: "none".into(),
+                workspace: "默认".into(),
                 tags: vec!["效率".into(), "快捷键".into()],
                 pinned: false,
                 locked: false,
@@ -319,14 +339,21 @@ impl StorageEngine {
         let now = Utc::now().to_rfc3339();
         let existing_count = self.list_notes(false)?.len() as f64;
         let offset = (existing_count % 8.0) * 28.0;
+        let ws = if cfg.active_workspace == "全部" || cfg.active_workspace.is_empty() {
+            "默认".to_string()
+        } else {
+            cfg.active_workspace.clone()
+        };
         let note = Note {
             id: Uuid::new_v4().to_string(),
             title: title.unwrap_or_else(|| "新建便签".into()),
             content: content.unwrap_or_default(),
             skin: skin.unwrap_or(cfg.default_skin),
             paper_color: cfg.default_paper_color,
+            celadon_watermark: cfg.default_celadon_watermark,
             ink_variant: cfg.default_ink_variant,
             ink_watermark: cfg.default_ink_watermark,
+            workspace: ws,
             tags: Vec::new(),
             pinned: false,
             locked: false,
@@ -353,9 +380,9 @@ impl StorageEngine {
 
     pub fn list_notes(&self, include_deleted: bool) -> Result<Vec<Note>, String> {
         let sql = if include_deleted {
-            "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta ORDER BY pinned DESC, updated_at DESC"
+            "SELECT id, title, content, skin, paper_color, celadon_watermark, ink_variant, ink_watermark, workspace, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta ORDER BY pinned DESC, updated_at DESC"
         } else {
-            "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE deleted = 0 ORDER BY pinned DESC, updated_at DESC"
+            "SELECT id, title, content, skin, paper_color, celadon_watermark, ink_variant, ink_watermark, workspace, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE deleted = 0 ORDER BY pinned DESC, updated_at DESC"
         };
 
         let mut stmt = self
@@ -377,7 +404,7 @@ impl StorageEngine {
         let note = self
             .conn
             .query_row(
-                "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE id = ?1",
+                "SELECT id, title, content, skin, paper_color, celadon_watermark, ink_variant, ink_watermark, workspace, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE id = ?1",
                 params![id],
                 |row| self.row_to_note(row),
             )
@@ -400,6 +427,7 @@ impl StorageEngine {
             if note.locked {
                 if let Some(pass) = self.unlocked_passwords.get(&note.id) {
                     note.content = encrypt_content(&new_content, pass)?;
+                    self.unlocked_at.insert(note.id.clone(), Instant::now());
                 } else {
                     return Err("便签已锁定，请先输入密码解锁后再编辑".into());
                 }
@@ -413,11 +441,17 @@ impl StorageEngine {
         if let Some(paper_color) = payload.paper_color {
             note.paper_color = paper_color;
         }
+        if let Some(cw) = payload.celadon_watermark {
+            note.celadon_watermark = cw;
+        }
         if let Some(ink_variant) = payload.ink_variant {
             note.ink_variant = ink_variant;
         }
         if let Some(ink_watermark) = payload.ink_watermark {
             note.ink_watermark = ink_watermark;
+        }
+        if let Some(ws) = payload.workspace {
+            note.workspace = ws;
         }
         if let Some(tags) = payload.tags {
             note.tags = tags;
@@ -629,8 +663,10 @@ impl StorageEngine {
             content: Some(updated_content),
             skin: None,
             paper_color: None,
+            celadon_watermark: None,
             ink_variant: None,
             ink_watermark: None,
+            workspace: None,
             tags: None,
             pinned: None,
             collapsed: None,
@@ -688,8 +724,10 @@ impl StorageEngine {
             content: Some(rev.content),
             skin: None,
             paper_color: None,
+            celadon_watermark: None,
             ink_variant: None,
             ink_watermark: None,
+            workspace: None,
             tags: None,
             pinned: None,
             collapsed: None,
@@ -714,12 +752,14 @@ impl StorageEngine {
             self.write_and_index_note(note.clone(), false)?;
         }
         self.unlocked_passwords.remove(note_id);
+        self.unlocked_at.remove(note_id);
         Ok(self.present_note(note))
     }
 
     /// Re-locks an already-encrypted note that was unlocked in memory during the current session.
     pub fn relock_note(&mut self, note_id: &str) -> Result<Note, String> {
         self.unlocked_passwords.remove(note_id);
+        self.unlocked_at.remove(note_id);
         self.get_note(note_id)?
             .ok_or_else(|| format!("Note not found: {note_id}"))
     }
@@ -735,10 +775,220 @@ impl StorageEngine {
         let plaintext = decrypt_content(&note.content, password)?;
         self.unlocked_passwords
             .insert(note_id.to_string(), password.to_string());
+        self.unlocked_at
+            .insert(note_id.to_string(), Instant::now());
         let mut presented = note;
         presented.content = plaintext;
         presented.is_unlocked = true;
         Ok(presented)
+    }
+
+    /// Auto-relocks any encrypted note unlocked longer than `config.auto_lock_minutes`.
+    pub fn relock_expired_notes(&mut self) -> Vec<Note> {
+        let minutes = self.load_config().auto_lock_minutes;
+        if minutes == 0 || self.unlocked_at.is_empty() {
+            return Vec::new();
+        }
+        let limit = std::time::Duration::from_secs(u64::from(minutes) * 60);
+        let expired_ids: Vec<String> = self
+            .unlocked_at
+            .iter()
+            .filter(|(_, ts)| ts.elapsed() >= limit)
+            .map(|(id, _)| id.clone())
+            .collect();
+
+        let mut relocked = Vec::new();
+        for id in expired_ids {
+            if let Ok(note) = self.relock_note(&id) {
+                relocked.push(note);
+            }
+        }
+        relocked
+    }
+
+    /// Lightweight geometry update invoked on window Moved/Resized without rewriting revisions.
+    pub fn save_window_geometry_light(
+        &mut self,
+        note_id: &str,
+        bounds: NoteBounds,
+        edge_dock: Option<&str>,
+    ) -> Result<(), String> {
+        let bounds_json = serde_json::to_string(&bounds).map_err(|e| e.to_string())?;
+        if let Some(edge) = edge_dock {
+            let _ = self.conn.execute(
+                "UPDATE notes_meta SET bounds_json = ?1, edge_dock = ?2 WHERE id = ?3",
+                params![&bounds_json, edge, note_id],
+            );
+        } else {
+            let _ = self.conn.execute(
+                "UPDATE notes_meta SET bounds_json = ?1 WHERE id = ?2",
+                params![&bounds_json, note_id],
+            );
+        }
+        Ok(())
+    }
+
+    /// Quick Capture: appends a timestamped line to today's daily note (creating it if absent)
+    /// or creates a brand-new note when `as_new_note` is true. Supports inline `#tag` extraction.
+    pub fn quick_capture_submit(&mut self, raw_text: &str, as_new_note: bool) -> Result<Note, String> {
+        let trimmed = raw_text.trim();
+        if trimmed.is_empty() {
+            return Err("请输入要记录的内容".into());
+        }
+        let mut extracted_tags = Vec::new();
+        let mut body_parts = Vec::new();
+        for token in trimmed.split_whitespace() {
+            if let Some(tag) = token.strip_prefix('#') {
+                let clean = tag.trim();
+                if !clean.is_empty() {
+                    extracted_tags.push(clean.to_string());
+                    continue;
+                }
+            }
+            body_parts.push(token);
+        }
+        let clean_body = if body_parts.is_empty() {
+            trimmed.to_string()
+        } else {
+            body_parts.join(" ")
+        };
+
+        if as_new_note {
+            let title: String = clean_body.chars().take(24).collect();
+            let mut note = self.create_note(None, Some(title), Some(clean_body))?;
+            if !extracted_tags.is_empty() {
+                note = self.update_note(NoteUpdatePayload {
+                    id: note.id,
+                    title: None,
+                    content: None,
+                    skin: None,
+                    paper_color: None,
+                    celadon_watermark: None,
+                    ink_variant: None,
+                    ink_watermark: None,
+                    workspace: None,
+                    tags: Some(extracted_tags),
+                    pinned: None,
+                    collapsed: None,
+                    click_through: None,
+                    edge_dock: None,
+                    opacity: None,
+                    font_size: None,
+                    bounds: None,
+                    archived: None,
+                })?;
+            }
+            return Ok(note);
+        }
+
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let daily_title = format!("每日速记 · {today}");
+        let time_prefix = chrono::Local::now().format("%H:%M").to_string();
+        let entry_line = if clean_body.starts_with("- [") {
+            clean_body
+        } else {
+            format!("- [{time_prefix}] {clean_body}")
+        };
+
+        let existing = self
+            .list_notes(false)?
+            .into_iter()
+            .find(|n| n.title == daily_title);
+
+        if let Some(note) = existing {
+            let mut merged_tags = note.tags.clone();
+            for t in extracted_tags {
+                if !merged_tags.contains(&t) {
+                    merged_tags.push(t);
+                }
+            }
+            let next_content = if note.content.trim().is_empty() {
+                entry_line
+            } else {
+                format!("{}\n{}", note.content.trim_end(), entry_line)
+            };
+            self.update_note(NoteUpdatePayload {
+                id: note.id,
+                title: None,
+                content: Some(next_content),
+                skin: None,
+                paper_color: None,
+                celadon_watermark: None,
+                ink_variant: None,
+                ink_watermark: None,
+                workspace: None,
+                tags: Some(merged_tags),
+                pinned: None,
+                collapsed: None,
+                click_through: None,
+                edge_dock: None,
+                opacity: None,
+                font_size: None,
+                bounds: None,
+                archived: None,
+            })
+        } else {
+            let mut note = self.create_note(None, Some(daily_title), Some(entry_line))?;
+            let mut tags = vec!["速记".to_string()];
+            for t in extracted_tags {
+                if !tags.contains(&t) {
+                    tags.push(t);
+                }
+            }
+            note = self.update_note(NoteUpdatePayload {
+                id: note.id,
+                title: None,
+                content: None,
+                skin: None,
+                paper_color: None,
+                celadon_watermark: None,
+                ink_variant: None,
+                ink_watermark: None,
+                workspace: None,
+                tags: Some(tags),
+                pinned: None,
+                collapsed: None,
+                click_through: None,
+                edge_dock: None,
+                opacity: None,
+                font_size: None,
+                bounds: None,
+                archived: None,
+            })?;
+            Ok(note)
+        }
+    }
+
+    /// Resolves a `[[Title]]` wikilink: returns existing note matching title or creates a new one.
+    pub fn find_or_create_by_title(&mut self, title: &str) -> Result<Note, String> {
+        let target = title.trim();
+        if let Some(found) = self
+            .list_notes(false)?
+            .into_iter()
+            .find(|n| n.title.eq_ignore_ascii_case(target) || n.title.trim() == target)
+        {
+            return Ok(found);
+        }
+        self.create_note(None, Some(target.to_string()), Some(String::new()))
+    }
+
+    /// Saves a rendered PNG note card into `./data/exports/`.
+    pub fn save_exported_png(&self, title: &str, png_bytes: &[u8]) -> Result<String, String> {
+        let ts = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let cleaned: String = title
+            .trim()
+            .chars()
+            .map(|c| match c {
+                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+                c if c.is_control() => '_',
+                _ => c,
+            })
+            .take(32)
+            .collect();
+        let base = if cleaned.is_empty() { "bq-note" } else { cleaned.trim() };
+        let path = self.paths.exports_dir.join(format!("{base}-{ts}.png"));
+        fs::write(&path, png_bytes).map_err(|e| format!("保存导出长图失败: {e}"))?;
+        Ok(path.to_string_lossy().to_string())
     }
 
     /// Permanently removes encryption from a note after verifying its password.
@@ -752,6 +1002,7 @@ impl StorageEngine {
             note.locked = false;
             note.updated_at = Utc::now().to_rfc3339();
             self.unlocked_passwords.remove(note_id);
+            self.unlocked_at.remove(note_id);
             let saved = self.write_and_index_note(note, false)?;
             return Ok(self.present_note(saved));
         }
@@ -1078,7 +1329,7 @@ impl StorageEngine {
     fn get_raw_note(&self, id: &str) -> Result<Option<Note>, String> {
         self.conn
             .query_row(
-                "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE id = ?1",
+                "SELECT id, title, content, skin, paper_color, celadon_watermark, ink_variant, ink_watermark, workspace, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE id = ?1",
                 params![id],
                 |row| self.row_to_note(row),
             )
@@ -1088,33 +1339,35 @@ impl StorageEngine {
 
     fn row_to_note(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         let skin_str: String = row.get(3)?;
-        let tags_json: String = row.get(7)?;
-        let font_size: i64 = row.get(14).unwrap_or(14);
-        let bounds_json: String = row.get(15)?;
-        let locked = row.get::<_, i64>(9)? != 0;
+        let tags_json: String = row.get(9)?;
+        let font_size: i64 = row.get(16).unwrap_or(14);
+        let bounds_json: String = row.get(17)?;
+        let locked = row.get::<_, i64>(11)? != 0;
         Ok(Note {
             id: row.get(0)?,
             title: row.get(1)?,
             content: row.get(2)?,
             skin: SkinId::from_str_lossy(&skin_str),
             paper_color: row.get(4)?,
-            ink_variant: row.get(5)?,
-            ink_watermark: row.get(6)?,
+            celadon_watermark: row.get::<_, String>(5).unwrap_or_else(|_| "smoke".into()),
+            ink_variant: row.get(6)?,
+            ink_watermark: row.get(7)?,
+            workspace: row.get::<_, String>(8).unwrap_or_else(|_| "默认".into()),
             tags: serde_json::from_str(&tags_json).unwrap_or_default(),
-            pinned: row.get::<_, i64>(8)? != 0,
+            pinned: row.get::<_, i64>(10)? != 0,
             locked,
             is_unlocked: !locked,
-            collapsed: row.get::<_, i64>(10)? != 0,
-            click_through: row.get::<_, i64>(11)? != 0,
-            edge_dock: row.get(12)?,
-            opacity: row.get(13)?,
+            collapsed: row.get::<_, i64>(12)? != 0,
+            click_through: row.get::<_, i64>(13)? != 0,
+            edge_dock: row.get(14)?,
+            opacity: row.get(15)?,
             font_size: (font_size.clamp(12, 24)) as u16,
             bounds: serde_json::from_str(&bounds_json).unwrap_or_default(),
-            archived: row.get::<_, i64>(16)? != 0,
-            deleted: row.get::<_, i64>(17)? != 0,
-            file_path: row.get(18)?,
-            created_at: row.get(19)?,
-            updated_at: row.get(20)?,
+            archived: row.get::<_, i64>(18)? != 0,
+            deleted: row.get::<_, i64>(19)? != 0,
+            file_path: row.get(20)?,
+            created_at: row.get(21)?,
+            updated_at: row.get(22)?,
         })
     }
 
@@ -1187,18 +1440,20 @@ impl StorageEngine {
         self.conn
             .execute(
                 "INSERT INTO notes_meta (
-                    id, title, content, skin, paper_color, ink_variant, ink_watermark,
-                    tags_json, pinned, locked, collapsed, click_through, edge_dock,
+                    id, title, content, skin, paper_color, celadon_watermark, ink_variant, ink_watermark,
+                    workspace, tags_json, pinned, locked, collapsed, click_through, edge_dock,
                     opacity, font_size, bounds_json, archived, deleted, file_path, content_hash,
                     created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
                  ON CONFLICT(id) DO UPDATE SET
                     title = excluded.title,
                     content = excluded.content,
                     skin = excluded.skin,
                     paper_color = excluded.paper_color,
+                    celadon_watermark = excluded.celadon_watermark,
                     ink_variant = excluded.ink_variant,
                     ink_watermark = excluded.ink_watermark,
+                    workspace = excluded.workspace,
                     tags_json = excluded.tags_json,
                     pinned = excluded.pinned,
                     locked = excluded.locked,
@@ -1219,8 +1474,10 @@ impl StorageEngine {
                     &note.content,
                     note.skin.as_str(),
                     &note.paper_color,
+                    &note.celadon_watermark,
                     &note.ink_variant,
                     &note.ink_watermark,
+                    &note.workspace,
                     &tags_json,
                     if note.pinned { 1 } else { 0 },
                     if note.locked { 1 } else { 0 },

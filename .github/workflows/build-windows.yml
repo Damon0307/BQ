@@ -69,10 +69,10 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'portable-latest' }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && format('BQ {0} 便携版', github.ref_name) || 'BQ Windows 便携版 (最新构建)' }}
           body: |
-            Windows 绿色便携包（解压后直接双击 `BQ.exe` 运行，全部数据存放在同级 `./data/` 目录）。
+            Windows 绿色便携包（解压后直接双击 `BQ.exe` 运行，全部数据存放在同级 `./data/` 目录，老版本直接覆盖 `BQ.exe` 无损升级）。
 
             - 提交记录：`${{ github.sha }}`
-            - 内置 4 套皮肤：**青瓦炊烟**（田园青色·清透高对比 + 炊烟屋檐插画）、极简雾白、暗夜护眼、**中国风水墨丹青**
-            - v0.2 亮点：快捷格式工具条与单签字号 `A-/A+`、`#标签` 筛选、一键便签模板、待办进度与已完成沉底、一键打开便携目录、全局热键自定义热生效。
+            - 内置 4 套皮肤：**青瓦炊烟**（5 色 + 炊烟/小桥/稻风/素青 4 款田园意象）、极简雾白、暗夜护眼、**中国风水墨丹青**（支持自定义朱砂印章刻字）
+            - v0.3 亮点：智能边缘自动吸附与窗口坐标记忆、桌面一键靠右/网格平铺、桌面分组/工作区切换、全局快速捕获条 (`Alt+Shift+Space`)、纯离线农历与二十四节气、高清皮肤卡片长图导出 (`./data/exports/`)、行内计算器与折叠态待办摘要、加密便签闲置自动重锁、`[[便签双链]]` 自动补全与互跳。
           files: BQ-portable-win64.zip
           make_latest: true

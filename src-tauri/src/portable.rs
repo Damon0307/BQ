@@ -11,6 +11,7 @@ pub struct PortablePaths {
     pub trash_dir: PathBuf,
     pub assets_dir: PathBuf,
     pub backups_dir: PathBuf,
+    pub exports_dir: PathBuf,
     pub fonts_dir: PathBuf,
     pub db_path: PathBuf,
     pub config_path: PathBuf,
@@ -44,6 +45,7 @@ impl PortablePaths {
         let trash_dir = data_dir.join("trash");
         let assets_dir = data_dir.join("assets");
         let backups_dir = data_dir.join("backups");
+        let exports_dir = data_dir.join("exports");
         let fonts_dir = data_dir.join("fonts");
         let db_path = data_dir.join("bq.db");
         let config_path = data_dir.join("config.json");
@@ -54,6 +56,7 @@ impl PortablePaths {
             &trash_dir,
             &assets_dir,
             &backups_dir,
+            &exports_dir,
             &fonts_dir,
         ] {
             fs::create_dir_all(dir)
@@ -67,6 +70,7 @@ impl PortablePaths {
             trash_dir,
             assets_dir,
             backups_dir,
+            exports_dir,
             fonts_dir,
             db_path,
             config_path,

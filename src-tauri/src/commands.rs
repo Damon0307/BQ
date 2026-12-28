@@ -5,9 +5,11 @@ use crate::models::{
 use crate::portable::set_windows_autostart;
 use crate::win32::set_click_through;
 use crate::windows::{
-    apply_edge_dock, note_window_label, open_or_focus_clipboard, open_or_focus_hub,
-    open_or_focus_note_window, open_pin_image_window, set_note_window_collapsed,
-    start_screen_capture, toggle_all_notes, toggle_boss_key, unlock_all_click_through, AppState,
+    apply_edge_dock, arrange_desktop_notes, note_window_label, open_or_focus_clipboard,
+    open_or_focus_hub, open_or_focus_note_window, open_or_focus_quick_capture,
+    open_pin_image_window, set_note_window_collapsed, start_screen_capture,
+    switch_desktop_workspace, toggle_all_notes, toggle_boss_key, unlock_all_click_through,
+    AppState,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -513,4 +515,83 @@ pub fn open_portable_dir(state: State<'_, AppState>) -> Result<String, String> {
         let _ = std::process::Command::new("open").arg(&dir).spawn();
     }
     Ok(dir.to_string_lossy().to_string())
+}
+
+// ---- v0.3.0: Quick Capture, Desktop Tiling, Workspaces, Wikilinks & Card Export ----
+#[tauri::command]
+pub fn open_quick_capture(app: AppHandle) -> Result<(), String> {
+    open_or_focus_quick_capture(&app)
+}
+
+#[tauri::command]
+pub fn quick_capture_submit(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+    as_new_note: bool,
+    open_window: Option<bool>,
+) -> Result<Note, String> {
+    let note = {
+        let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.quick_capture_submit(&text, as_new_note)?
+    };
+    if open_window.unwrap_or(as_new_note) {
+        let _ = open_or_focus_note_window(&app, &note);
+    }
+    if let Some(win) = app.get_webview_window("quick-capture") {
+        let _ = win.hide();
+    }
+    let _ = app.emit("bq://note-updated", &note);
+    let _ = app.emit("bq://notes-changed", ());
+    Ok(note)
+}
+
+#[tauri::command]
+pub fn arrange_notes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    layout: String,
+) -> Result<usize, String> {
+    arrange_desktop_notes(&app, &state, &layout)
+}
+
+#[tauri::command]
+pub fn switch_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace: String,
+) -> Result<usize, String> {
+    switch_desktop_workspace(&app, &state, &workspace)
+}
+
+#[tauri::command]
+pub fn open_note_by_title(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+) -> Result<Note, String> {
+    let note = {
+        let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.find_or_create_by_title(&title)?
+    };
+    let _ = open_or_focus_note_window(&app, &note);
+    let _ = app.emit("bq://notes-changed", ());
+    Ok(note)
+}
+
+#[tauri::command]
+pub fn save_exported_card_png(
+    state: State<'_, AppState>,
+    title: String,
+    data_base64: String,
+) -> Result<String, String> {
+    let raw_b64 = data_base64
+        .split_once(',')
+        .map(|(_, b)| b)
+        .unwrap_or(&data_base64);
+    let bytes = B64
+        .decode(raw_b64)
+        .map_err(|e| format!("长图 base64 解码失败: {e}"))?;
+    let guard = state.storage.lock().map_err(|e| e.to_string())?;
+    guard.save_exported_png(&title, &bytes)
 }

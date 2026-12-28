@@ -1,11 +1,11 @@
 use crate::capture::PendingCapture;
-use crate::models::Note;
+use crate::models::{Note, NoteBounds, NoteUpdatePayload};
 use crate::storage::StorageEngine;
 use crate::win32::{apply_windows_window_polish, set_click_through};
 use std::sync::{Arc, Mutex};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, WebviewUrl,
-    WebviewWindowBuilder,
+    WebviewWindowBuilder, WindowEvent,
 };
 use uuid::Uuid;
 
@@ -35,13 +35,13 @@ pub fn open_or_focus_note_window(app: &AppHandle, note: &Note) -> Result<(), Str
     }
 
     let url = WebviewUrl::App(format!("index.html#note/{}", note.id).into());
-    let height = if note.collapsed { 42.0 } else { note.bounds.h.max(200.0) };
+    let height = if note.collapsed { 44.0 } else { note.bounds.h.max(200.0) };
     let width = note.bounds.w.max(240.0);
 
     let win = WebviewWindowBuilder::new(app, &label, url)
         .title(&note.title)
         .inner_size(width, height)
-        .min_inner_size(240.0, 42.0)
+        .min_inner_size(240.0, 44.0)
         .position(note.bounds.x, note.bounds.y)
         .decorations(false)
         .transparent(true)
@@ -56,6 +56,75 @@ pub fn open_or_focus_note_window(app: &AppHandle, note: &Note) -> Result<(), Str
     if note.click_through {
         let _ = set_click_through(&win, true);
     }
+
+    // Persist moved/resized bounds and perform smart edge-snap detection automatically
+    let app_clone = app.clone();
+    let note_id = note.id.clone();
+    let label_clone = label.clone();
+    win.on_window_event(move |event| match event {
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            let Some(w) = app_clone.get_webview_window(&label_clone) else {
+                return;
+            };
+            let Ok(pos) = w.outer_position() else { return };
+            let Ok(size) = w.outer_size() else { return };
+            let scale = w.scale_factor().unwrap_or(1.0);
+            let lx = pos.x as f64 / scale;
+            let ly = pos.y as f64 / scale;
+            let lw = size.width as f64 / scale;
+            let lh = size.height as f64 / scale;
+
+            // Detect proximity to monitor edges for automatic edge-docking (skip if collapsed or peeked offscreen)
+            let mut detected_edge: Option<String> = None;
+            if let Ok(Some(mon)) = w.current_monitor() {
+                let mscale = mon.scale_factor();
+                let mx = mon.position().x as f64 / mscale;
+                let my = mon.position().y as f64 / mscale;
+                let mw = mon.size().width as f64 / mscale;
+                let near_top = (ly - my).abs() <= 14.0;
+                let near_left = (lx - mx).abs() <= 14.0;
+                let near_right = ((mx + mw) - (lx + lw)).abs() <= 14.0;
+                let is_peeking = ly < my - 20.0 || lx < mx - 20.0 || lx > mx + mw - 40.0;
+                if !is_peeking {
+                    if near_top {
+                        detected_edge = Some("top".into());
+                    } else if near_left {
+                        detected_edge = Some("left".into());
+                    } else if near_right {
+                        detected_edge = Some("right".into());
+                    } else if (ly - my) > 48.0
+                        && (lx - mx) > 48.0
+                        && ((mx + mw) - (lx + lw)) > 48.0
+                    {
+                        detected_edge = Some("none".into());
+                    }
+                }
+            }
+
+            let state = app_clone.state::<AppState>();
+            if let Ok(mut guard) = state.storage.lock() {
+                // Only persist non-collapsed height so expanding restores full height
+                let existing_h = guard
+                    .get_note(&note_id)
+                    .ok()
+                    .flatten()
+                    .map(|n| if n.collapsed { n.bounds.h } else { lh })
+                    .unwrap_or(lh);
+                let _ = guard.save_window_geometry_light(
+                    &note_id,
+                    NoteBounds {
+                        x: lx,
+                        y: ly,
+                        w: lw.max(240.0),
+                        h: existing_h.max(200.0),
+                    },
+                    detected_edge.as_deref(),
+                );
+            };
+        }
+        _ => {}
+    });
+
     Ok(())
 }
 
@@ -76,6 +145,35 @@ pub fn open_or_focus_hub(app: &AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Failed to open hub window: {e}"))?;
     apply_windows_window_polish(&win);
+    Ok(())
+}
+
+pub fn open_or_focus_quick_capture(app: &AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("quick-capture") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.center();
+        let _ = win.set_focus();
+        let _ = app.emit("bq://quick-capture-focus", ());
+        return Ok(());
+    }
+    let win = WebviewWindowBuilder::new(
+        app,
+        "quick-capture",
+        WebviewUrl::App("index.html#quick-capture".into()),
+    )
+    .title("BQ 快速记一条")
+    .inner_size(580.0, 128.0)
+    .resizable(false)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .center()
+    .build()
+    .map_err(|e| format!("Failed to open quick capture window: {e}"))?;
+    apply_windows_window_polish(&win);
+    let _ = win.set_focus();
     Ok(())
 }
 
@@ -165,6 +263,121 @@ pub fn start_screen_capture(app: &AppHandle, state: &AppState) -> Result<(), Str
     Ok(())
 }
 
+/// Arranges all currently open desktop note windows into a clean right-column, left-column, or grid layout.
+pub fn arrange_desktop_notes(app: &AppHandle, state: &AppState, layout: &str) -> Result<usize, String> {
+    let mut note_wins: Vec<(String, tauri::WebviewWindow)> = app
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, _)| label.starts_with("note-"))
+        .collect();
+    note_wins.sort_by(|a, b| a.0.cmp(&b.0));
+
+    if note_wins.is_empty() {
+        return Ok(0);
+    }
+
+    let monitor = note_wins[0]
+        .1
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let (mon_x, mon_y, mon_w, mon_h) = if let Some(m) = monitor {
+        let s = m.scale_factor();
+        (
+            m.position().x as f64 / s,
+            m.position().y as f64 / s,
+            m.size().width as f64 / s,
+            (m.size().height as f64 / s) - 56.0, // reserve taskbar height
+        )
+    } else {
+        (0.0, 0.0, 1440.0, 840.0)
+    };
+
+    let gap = 16.0;
+    let card_w = 340.0;
+    let card_h = 330.0;
+
+    for (idx, (_label, win)) in note_wins.iter().enumerate() {
+        let (x, y) = match layout {
+            "left" => {
+                let per_col = ((mon_h - gap) / (card_h + gap)).floor().max(1.0) as usize;
+                let col = idx / per_col;
+                let row = idx % per_col;
+                (
+                    mon_x + gap + col as f64 * (card_w + gap),
+                    mon_y + gap + row as f64 * (card_h + gap),
+                )
+            }
+            "grid" => {
+                let cols = ((mon_w - gap) / (card_w + gap)).floor().max(1.0) as usize;
+                let col = idx % cols;
+                let row = idx / cols;
+                (
+                    mon_x + gap + col as f64 * (card_w + gap),
+                    mon_y + gap + row as f64 * (card_h + gap),
+                )
+            }
+            _ => {
+                // default: neatly tiled along the right edge
+                let per_col = ((mon_h - gap) / (card_h + gap)).floor().max(1.0) as usize;
+                let col = idx / per_col;
+                let row = idx % per_col;
+                (
+                    mon_x + mon_w - gap - card_w - col as f64 * (card_w + gap),
+                    mon_y + gap + row as f64 * (card_h + gap),
+                )
+            }
+        };
+        let _ = win.set_size(Size::Logical(LogicalSize::new(card_w, card_h)));
+        let _ = win.set_position(Position::Logical(LogicalPosition::new(x, y)));
+        let _ = win.show();
+    }
+
+    let _ = state;
+    let _ = app.emit("bq://notes-changed", ());
+    Ok(note_wins.len())
+}
+
+/// Switches the active desktop workspace: shows notes belonging to the selected workspace
+/// and hides open note windows belonging to other workspaces.
+pub fn switch_desktop_workspace(
+    app: &AppHandle,
+    state: &AppState,
+    workspace: &str,
+) -> Result<usize, String> {
+    let notes = {
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        let mut cfg = guard.load_config();
+        cfg.active_workspace = workspace.to_string();
+        let _ = guard.save_config(&cfg);
+        guard.list_notes(false)?
+    };
+
+    let mut shown = 0usize;
+    for note in notes {
+        if note.archived {
+            continue;
+        }
+        let label = note_window_label(&note.id);
+        let matches = workspace == "全部" || note.workspace == workspace;
+        if matches {
+            if let Some(win) = app.get_webview_window(&label) {
+                let _ = win.show();
+                shown += 1;
+            } else if workspace != "全部" {
+                let _ = open_or_focus_note_window(app, &note);
+                shown += 1;
+            }
+        } else if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.hide();
+        }
+    }
+
+    let _ = app.emit("bq://notes-changed", ());
+    Ok(shown)
+}
+
 /// Boss Key: hides every open BQ window instantly; calling again restores all previously visible windows.
 pub fn toggle_boss_key(app: &AppHandle, state: &AppState) -> Result<bool, String> {
     let mut is_active = state.boss_active.lock().map_err(|e| e.to_string())?;
@@ -221,14 +434,16 @@ pub fn unlock_all_click_through(app: &AppHandle, state: &AppState) -> Result<usi
         if let Ok(notes) = guard.list_notes(false) {
             for note in notes {
                 if note.click_through {
-                    let _ = guard.update_note(crate::models::NoteUpdatePayload {
+                    let _ = guard.update_note(NoteUpdatePayload {
                         id: note.id,
                         title: None,
                         content: None,
                         skin: None,
                         paper_color: None,
+                        celadon_watermark: None,
                         ink_variant: None,
                         ink_watermark: None,
+                        workspace: None,
                         tags: None,
                         pinned: None,
                         collapsed: None,

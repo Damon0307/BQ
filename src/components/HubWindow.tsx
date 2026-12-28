@@ -10,8 +10,11 @@ import {
   EyeOff,
   FolderOpen,
   Ghost,
+  Layers,
+  LayoutGrid,
   Lock,
   Minus,
+  PanelRight,
   Pin,
   Plus,
   RotateCcw,
@@ -22,10 +25,12 @@ import {
   Tag,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "../lib/api";
+import { getLunarInfo } from "../lib/lunar";
 import { getBuiltInTemplates, NoteTemplate } from "../lib/templates";
 import {
   AppConfig,
@@ -52,6 +57,7 @@ type HubTab = "notes" | "todos" | "clipboard" | "reminders" | "trash" | "setting
 interface HubWindowProps {
   onOpenNoteInPreview?: (note: Note) => void;
   onSwitchToDesktopStage?: () => void;
+  onOpenQuickCapturePreview?: () => void;
 }
 
 const SKIN_BADGE: Record<SkinId, { label: string; dot: string }> = {
@@ -65,6 +71,7 @@ const DEFAULT_SHORTCUTS: ShortcutConfig = {
   new_note: "Alt+Shift+N",
   toggle_all: "Alt+Shift+S",
   quick_search: "Alt+Shift+F",
+  quick_capture: "Alt+Shift+Space",
   boss_key: "Alt+Shift+Q",
   capture_pin: "Alt+Shift+A",
   clipboard_panel: "Alt+Shift+V",
@@ -72,6 +79,7 @@ const DEFAULT_SHORTCUTS: ShortcutConfig = {
 };
 
 const SHORTCUT_FIELDS: { key: keyof ShortcutConfig; label: string }[] = [
+  { key: "quick_capture", label: "全局快速捕获条（一行速记）" },
   { key: "new_note", label: "新建桌面便签" },
   { key: "toggle_all", label: "显隐全部便签" },
   { key: "quick_search", label: "全局快搜 / 管理中心" },
@@ -81,6 +89,8 @@ const SHORTCUT_FIELDS: { key: keyof ShortcutConfig; label: string }[] = [
   { key: "unlock_click_through", label: "解除全部鼠标穿透" },
 ];
 
+const SEAL_PRESETS = ["钉", "静", "悟", "安", "笺", "禅", "慎"];
+
 function formatRecordedShortcut(e: React.KeyboardEvent): string | null {
   const ignored = ["Control", "Shift", "Alt", "Meta"];
   if (ignored.includes(e.key)) return null;
@@ -88,7 +98,7 @@ function formatRecordedShortcut(e: React.KeyboardEvent): string | null {
   if (e.ctrlKey) parts.push("Ctrl");
   if (e.altKey) parts.push("Alt");
   if (e.shiftKey) parts.push("Shift");
-  if (parts.length === 0) return null; // Require at least one modifier for global shortcuts
+  if (parts.length === 0) return null;
 
   let keyName = e.key.length === 1 ? e.key.toUpperCase() : e.key;
   if (keyName === " ") keyName = "Space";
@@ -99,6 +109,7 @@ function formatRecordedShortcut(e: React.KeyboardEvent): string | null {
 export const HubWindow: React.FC<HubWindowProps> = ({
   onOpenNoteInPreview,
   onSwitchToDesktopStage,
+  onOpenQuickCapturePreview,
 }) => {
   const [tab, setTab] = useState<HubTab>("notes");
   const [notes, setNotes] = useState<Note[]>([]);
@@ -112,11 +123,14 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const [skinFilter, setSkinFilter] = useState<SkinId | "all">("all");
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [addingWs, setAddingWs] = useState(false);
+  const [wsDraft, setWsDraft] = useState("");
   const [recordingKey, setRecordingKey] = useState<keyof ShortcutConfig | null>(null);
   const [toast, setToast] = useState<string>("");
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const templates = useMemo(() => getBuiltInTemplates(), []);
+  const lunar = useMemo(() => getLunarInfo(), []);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -177,7 +191,11 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  // Compute all active tags with frequency
+  const activeWorkspace = config?.active_workspace || "全部";
+  const workspaces = config?.workspaces?.length
+    ? config.workspaces
+    : ["默认", "工作", "生活", "灵感"];
+
   const tagCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const n of notes) {
@@ -189,6 +207,9 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   }, [notes]);
 
   const displayedNotes = (searchResults ?? notes).filter((n) => {
+    if (activeWorkspace !== "全部" && (n.workspace || "默认") !== activeWorkspace) {
+      return false;
+    }
     if (skinFilter !== "all" && n.skin !== skinFilter) return false;
     if (tagFilter && !n.tags.includes(tagFilter)) return false;
     return true;
@@ -197,6 +218,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const activeSkin: SkinId = config?.default_skin ?? "ink-wash";
   const isInk = activeSkin === "ink-wash";
   const isCeladon = activeSkin === "classic-paper";
+  const sealChar = (config?.seal_char || "钉").trim().slice(0, 1) || "钉";
 
   const handleCreateNote = async (skin?: SkinId) => {
     const created = await api.createNote({ skin, openWindow: true });
@@ -225,6 +247,34 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     } else {
       onOpenNoteInPreview?.(note);
     }
+  };
+
+  const handleSwitchWorkspace = async (ws: string) => {
+    await api.switchWorkspace(ws);
+    await refreshAll();
+    showToast(ws === "全部" ? "已切换至全部工作区" : `已切换桌面分组：${ws}`);
+  };
+
+  const handleAddWorkspace = async () => {
+    const clean = wsDraft.trim();
+    if (!clean || !config) {
+      setAddingWs(false);
+      return;
+    }
+    if (!config.workspaces.includes(clean)) {
+      await handleUpdateConfig({ workspaces: [...config.workspaces, clean] });
+    }
+    setWsDraft("");
+    setAddingWs(false);
+  };
+
+  const handleArrange = async (layout: "right" | "grid") => {
+    const count = await api.arrangeNotes(layout);
+    showToast(
+      count > 0
+        ? `已将 ${count} 张桌面便签${layout === "right" ? "靠右整齐平铺" : "网格平铺"}`
+        : "已执行桌面平铺（请先打开桌面便签窗口）"
+    );
   };
 
   const handleToggleTodo = async (todo: TodoItem) => {
@@ -284,7 +334,10 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         />
       )}
       {isCeladon && (
-        <CeladonSmokeDecorations tone={config?.default_paper_color ?? "celadon"} />
+        <CeladonSmokeDecorations
+          tone={config?.default_paper_color ?? "celadon"}
+          watermark={config?.default_celadon_watermark ?? "smoke"}
+        />
       )}
 
       {/* Top Window Chrome */}
@@ -297,16 +350,33 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         onMouseDown={handleHeaderDrag}
       >
         <div className="flex items-center gap-2.5">
-          <VermilionSeal char="笺" title="BQ 便携便签 v0.2" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3" />
           <div>
-            <div
-              className="text-sm font-bold leading-none"
-              style={{ fontFamily: "var(--bq-font-title)" }}
-            >
-              BQ 便携便签 · 管理中心
+            <div className="flex items-center gap-2">
+              <span
+                className="text-sm font-bold leading-none"
+                style={{ fontFamily: "var(--bq-font-title)" }}
+              >
+                BQ 便携便签
+              </span>
+              {(config?.show_lunar_calendar ?? true) && (
+                <span
+                  className="hidden rounded-full px-2 py-0.5 text-[10px] sm:inline-block"
+                  style={{
+                    background: "var(--bq-accent-soft)",
+                    color: "var(--bq-accent)",
+                  }}
+                  title={lunar.poeticHint}
+                >
+                  {lunar.lunarYear}
+                  {lunar.lunarDate} · {lunar.solarTerm}
+                </span>
+              )}
             </div>
             <div className="mt-0.5 text-[10px] opacity-60">
-              v0.2 绿色便携 · 独立 Markdown + SQLite 索引
+              {(config?.show_lunar_calendar ?? true)
+                ? lunar.poeticHint
+                : "v0.3 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -317,15 +387,29 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <button
               type="button"
               onClick={onSwitchToDesktopStage}
-              className="rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:bg-black/10 cursor-pointer"
+              className="rounded-lg border px-2 py-1 text-xs font-medium transition hover:bg-black/10 cursor-pointer"
               style={{
                 borderColor: "var(--bq-accent)",
                 color: "var(--bq-accent)",
               }}
             >
-              返回桌面多便签视图
+              桌面视图
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (isTauriRuntime()) void api.openQuickCapture();
+              else onOpenQuickCapturePreview?.();
+            }}
+            title="全局快速捕获条（一行速记）"
+            className="flex items-center gap-1 rounded-lg border px-2 py-1 text-xs transition hover:bg-black/10 cursor-pointer"
+            style={{ borderColor: "var(--bq-border)", background: "var(--bq-surface)" }}
+          >
+            <Zap size={12} style={{ color: "var(--bq-accent)" }} />
+            速记
+          </button>
 
           <button
             type="button"
@@ -334,7 +418,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             style={{ background: "var(--bq-accent)" }}
           >
             <Plus size={13} />
-            新建水墨便签
+            水墨
           </button>
 
           <button
@@ -344,13 +428,13 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             style={{ borderColor: "var(--bq-border)", background: "var(--bq-surface)" }}
           >
             <Plus size={13} />
-            青瓦炊烟
+            青烟
           </button>
 
           <button
             type="button"
             onClick={() => setShowTemplates((v) => !v)}
-            className="flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs transition hover:bg-black/10 cursor-pointer"
+            className="flex items-center gap-1 rounded-lg border px-2 py-1 text-xs transition hover:bg-black/10 cursor-pointer"
             style={{
               borderColor: showTemplates ? "var(--bq-accent)" : "var(--bq-border)",
               background: showTemplates ? "var(--bq-accent-soft)" : "var(--bq-surface)",
@@ -364,7 +448,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
           {showTemplates && (
             <div
-              className="absolute top-10 right-24 z-50 w-64 rounded-xl border p-2 text-xs shadow-2xl"
+              className="absolute top-10 right-28 z-50 w-64 rounded-xl border p-2 text-xs shadow-2xl"
               style={{
                 background: "var(--bq-bg)",
                 borderColor: "var(--bq-border)",
@@ -394,6 +478,26 @@ export const HubWindow: React.FC<HubWindowProps> = ({
               </div>
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={() => void handleArrange("right")}
+            title="一键整理：将桌面便签靠右整齐平铺"
+            className="rounded-lg border p-1.5 transition hover:bg-black/10 cursor-pointer"
+            style={{ borderColor: "var(--bq-border)" }}
+          >
+            <PanelRight size={14} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleArrange("grid")}
+            title="一键整理：将桌面便签网格平铺"
+            className="rounded-lg border p-1.5 transition hover:bg-black/10 cursor-pointer"
+            style={{ borderColor: "var(--bq-border)" }}
+          >
+            <LayoutGrid size={14} />
+          </button>
 
           <button
             type="button"
@@ -561,6 +665,61 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         <main className="min-w-0 flex-1 overflow-y-auto p-4">
           {tab === "notes" && (
             <div className="flex h-full flex-col gap-3">
+              {/* Desktop Workspace Scene Switcher */}
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="flex items-center gap-1 text-[11px] font-medium opacity-65">
+                  <Layers size={12} />
+                  桌面分组：
+                </span>
+                {["全部", ...workspaces].map((ws) => {
+                  const active = activeWorkspace === ws;
+                  return (
+                    <button
+                      key={ws}
+                      type="button"
+                      onClick={() => void handleSwitchWorkspace(ws)}
+                      className="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer"
+                      style={{
+                        borderColor: active ? "var(--bq-accent)" : "var(--bq-border)",
+                        background: active ? "var(--bq-accent-soft)" : "var(--bq-surface)",
+                        color: active ? "var(--bq-accent)" : "var(--bq-text)",
+                      }}
+                    >
+                      {ws}
+                    </button>
+                  );
+                })}
+                {addingWs ? (
+                  <input
+                    type="text"
+                    value={wsDraft}
+                    onChange={(e) => setWsDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleAddWorkspace();
+                      if (e.key === "Escape") setAddingWs(false);
+                    }}
+                    onBlur={() => void handleAddWorkspace()}
+                    autoFocus
+                    placeholder="新分组名"
+                    className="w-20 rounded-lg border px-2 py-0.5 text-[11px] outline-none"
+                    style={{
+                      borderColor: "var(--bq-accent)",
+                      background: "var(--bq-surface)",
+                      color: "var(--bq-text)",
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAddingWs(true)}
+                    className="rounded-lg border border-dashed px-2 py-1 text-[11px] opacity-65 hover:opacity-100 cursor-pointer"
+                    style={{ borderColor: "var(--bq-border)" }}
+                  >
+                    + 新分组
+                  </button>
+                )}
+              </div>
+
               {/* Search & Skin Filter */}
               <div className="flex flex-wrap items-center gap-2">
                 <div
@@ -665,7 +824,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed py-16 text-sm opacity-55"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
-                  未找到匹配的便签，点击右上角新建或选择模板吧。
+                  当前分组/筛选下暂无便签，点击右上角新建或速记一条吧。
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -741,7 +900,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                               className="inline-block h-2 w-2 rounded-full"
                               style={{ background: badge.dot }}
                             />
-                            {badge.label}
+                            {badge.label} · {note.workspace || "默认"}
                           </span>
                           <span>
                             {new Date(note.updated_at).toLocaleString("zh-CN", {
@@ -921,16 +1080,17 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           {tab === "settings" && config && (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <section
-                className="rounded-xl border p-4"
+                className="space-y-4 rounded-xl border p-4"
                 style={{
                   borderColor: "var(--bq-border)",
                   background: "var(--bq-surface)",
                 }}
               >
-                <h3 className="mb-3 text-sm font-bold">默认皮肤与东方美学</h3>
+                <h3 className="text-sm font-bold">默认皮肤与东方美学</h3>
                 <SkinPicker
                   skin={config.default_skin}
                   paperColor={config.default_paper_color}
+                  celadonWatermark={config.default_celadon_watermark ?? "smoke"}
                   inkVariant={config.default_ink_variant}
                   inkWatermark={config.default_ink_watermark}
                   onChange={(patch) => {
@@ -938,6 +1098,8 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       default_skin: patch.skin ?? config.default_skin,
                       default_paper_color:
                         patch.paper_color ?? config.default_paper_color,
+                      default_celadon_watermark:
+                        patch.celadon_watermark ?? config.default_celadon_watermark,
                       default_ink_variant:
                         patch.ink_variant ?? config.default_ink_variant,
                       default_ink_watermark:
@@ -946,11 +1108,56 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   }}
                 />
 
+                {/* Custom Vermilion Seal Engraving */}
                 <div
-                  className="mt-4 border-t pt-3 text-xs"
+                  className="space-y-2 border-t pt-3 text-xs"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
-                  <div className="mb-1.5 font-medium opacity-75">水墨皮肤字体韵味</div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium opacity-80">自定义朱砂印章刻字</span>
+                    <div className="flex items-center gap-2">
+                      <VermilionSeal char={sealChar} />
+                      <input
+                        type="text"
+                        maxLength={2}
+                        value={config.seal_char ?? "钉"}
+                        onChange={(e) =>
+                          void handleUpdateConfig({ seal_char: e.target.value || "钉" })
+                        }
+                        className="w-14 rounded-md border px-2 py-0.5 text-center text-xs outline-none"
+                        style={{
+                          borderColor: "var(--bq-border)",
+                          background: "var(--bq-bg)",
+                          color: "var(--bq-text)",
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SEAL_PRESETS.map((ch) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        onClick={() => void handleUpdateConfig({ seal_char: ch })}
+                        className="rounded border px-2 py-0.5 font-serif text-xs transition cursor-pointer"
+                        style={{
+                          borderColor:
+                            sealChar === ch ? "var(--bq-accent)" : "var(--bq-border)",
+                          background:
+                            sealChar === ch ? "var(--bq-accent-soft)" : "transparent",
+                        }}
+                      >
+                        {ch}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div
+                  className="space-y-2 border-t pt-3 text-xs"
+                  style={{ borderColor: "var(--bq-border)" }}
+                >
+                  <div className="font-medium opacity-75">水墨皮肤字体韵味</div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {[
                       { id: "kai", label: "楷韵（文楷/楷体）" },
@@ -977,9 +1184,17 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       </button>
                     ))}
                   </div>
-                  <p className="mt-1.5 text-[11px] opacity-60">
-                    提示：将 `.ttf`/`.otf` 字体（如霞鹜文楷）放入 `./data/fonts/` 即可零安装自动加载。
-                  </p>
+                  <label className="flex cursor-pointer items-center justify-between pt-1">
+                    <span>显示纯离线农历与二十四节气氛围</span>
+                    <input
+                      type="checkbox"
+                      checked={config.show_lunar_calendar ?? true}
+                      onChange={(e) =>
+                        void handleUpdateConfig({ show_lunar_calendar: e.target.checked })
+                      }
+                      className="accent-[var(--bq-accent)]"
+                    />
+                  </label>
                 </div>
               </section>
 
@@ -990,10 +1205,10 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   background: "var(--bq-surface)",
                 }}
               >
-                <h3 className="text-sm font-bold">便携特性与全局快捷键（支持自定义热生效）</h3>
+                <h3 className="text-sm font-bold">便携、安全与全局快捷键</h3>
 
                 <label className="flex cursor-pointer items-center justify-between">
-                  <span>开机自动静默启动（仅写入当前用户 Run，关闭即清理）</span>
+                  <span>开机自动静默启动（关闭即清理注册表）</span>
                   <input
                     type="checkbox"
                     checked={config.auto_start}
@@ -1017,6 +1232,30 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                     className="accent-[var(--bq-accent)]"
                   />
                 </label>
+
+                <div className="flex items-center justify-between">
+                  <span>加密便签解锁后自动重新上锁</span>
+                  <select
+                    value={config.auto_lock_minutes}
+                    onChange={(e) =>
+                      void handleUpdateConfig({
+                        auto_lock_minutes: Number(e.target.value),
+                      })
+                    }
+                    className="rounded-md border px-2 py-1 text-xs outline-none"
+                    style={{
+                      borderColor: "var(--bq-border)",
+                      background: "var(--bq-bg)",
+                      color: "var(--bq-text)",
+                    }}
+                  >
+                    <option value={0}>不自动重锁</option>
+                    <option value={5}>5 分钟后自动重锁</option>
+                    <option value={15}>15 分钟后自动重锁</option>
+                    <option value={30}>30 分钟后自动重锁</option>
+                    <option value={60}>60 分钟后自动重锁</option>
+                  </select>
+                </div>
 
                 <div
                   className="space-y-1.5 border-t pt-3"
@@ -1073,7 +1312,9 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                             color: isRecording ? "var(--bq-accent)" : "var(--bq-text)",
                           }}
                         >
-                          {isRecording ? "请按组合键 (Esc取消)..." : config.shortcuts[key]}
+                          {isRecording
+                            ? "请按组合键 (Esc取消)..."
+                            : config.shortcuts[key] || DEFAULT_SHORTCUTS[key]}
                         </button>
                       </div>
                     );

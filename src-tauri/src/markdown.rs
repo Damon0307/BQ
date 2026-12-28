@@ -12,10 +12,14 @@ struct Frontmatter {
     skin: SkinId,
     #[serde(default = "default_paper_color")]
     paper_color: String,
+    #[serde(default = "default_celadon_watermark")]
+    celadon_watermark: String,
     #[serde(default = "default_ink_variant")]
     ink_variant: String,
     #[serde(default = "default_ink_watermark")]
     ink_watermark: String,
+    #[serde(default = "default_workspace")]
+    workspace: String,
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
@@ -45,11 +49,17 @@ struct Frontmatter {
 fn default_paper_color() -> String {
     "celadon".into()
 }
+fn default_celadon_watermark() -> String {
+    "smoke".into()
+}
 fn default_ink_variant() -> String {
     "xuan".into()
 }
 fn default_ink_watermark() -> String {
     "mountain".into()
+}
+fn default_workspace() -> String {
+    "默认".into()
 }
 fn default_edge_dock() -> String {
     "none".into()
@@ -73,8 +83,10 @@ pub fn serialize_note_markdown(note: &Note) -> Result<String, String> {
         title: note.title.clone(),
         skin: note.skin.clone(),
         paper_color: note.paper_color.clone(),
+        celadon_watermark: note.celadon_watermark.clone(),
         ink_variant: note.ink_variant.clone(),
         ink_watermark: note.ink_watermark.clone(),
+        workspace: note.workspace.clone(),
         tags: note.tags.clone(),
         pinned: note.pinned,
         locked: note.locked,
@@ -107,8 +119,10 @@ pub fn parse_note_markdown(raw: &str, file_path: &str, deleted: bool) -> Note {
                     content: body,
                     skin: fm.skin,
                     paper_color: fm.paper_color,
+                    celadon_watermark: fm.celadon_watermark,
                     ink_variant: fm.ink_variant,
                     ink_watermark: fm.ink_watermark,
+                    workspace: fm.workspace,
                     tags: fm.tags,
                     pinned: fm.pinned,
                     locked,
@@ -150,8 +164,10 @@ pub fn parse_note_markdown(raw: &str, file_path: &str, deleted: bool) -> Note {
         content: normalized,
         skin: SkinId::ClassicPaper,
         paper_color: default_paper_color(),
+        celadon_watermark: default_celadon_watermark(),
         ink_variant: default_ink_variant(),
         ink_watermark: default_ink_watermark(),
+        workspace: default_workspace(),
         tags: Vec::new(),
         pinned: false,
         locked,
@@ -277,9 +293,11 @@ mod tests {
             title: "水墨清单".into(),
             content: "- [ ] 泡一壶茶\n- [x] 写完核心存储".into(),
             skin: SkinId::InkWash,
-            paper_color: "yellow".into(),
+            paper_color: "celadon".into(),
+            celadon_watermark: "smoke".into(),
             ink_variant: "xuan".into(),
             ink_watermark: "bamboo".into(),
+            workspace: "默认".into(),
             tags: vec!["日常".into(), "国风".into()],
             pinned: true,
             locked: false,
