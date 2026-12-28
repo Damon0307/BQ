@@ -55,6 +55,23 @@ jobs:
           Copy-Item "README.md" "$outDir/使用说明.md"
           Compress-Archive -Path "$outDir/*" -DestinationPath "BQ-portable-win64.zip" -Force
 
+      - name: Verify portable executable and print SHA256
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath "src-tauri/target/release/BQ.exe"
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          Write-Host "BQ.exe version $($exe.VersionInfo.FileVersion)"
+          if (-not $exe.VersionInfo.FileVersion.StartsWith($version)) { throw "Unexpected executable version" }
+          Write-Host "BQ.exe SHA256 $((Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash)"
+
+      - name: Upload standalone BQ.exe
+        uses: actions/upload-artifact@v7
+        with:
+          path: src-tauri/target/release/BQ.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload Windows Portable Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -72,11 +89,14 @@ jobs:
             Windows 绿色便携包（解压后直接双击 `BQ.exe` 运行，全部数据存放在同级 `./data/` 目录，老版本直接覆盖 `BQ.exe` 无损升级）。
 
             - 提交记录：`${{ github.sha }}`
+            - **v0.3.5** 修复保存和备份，保护加密历史，增加双源盯盘和到价弹窗。
             - **v0.3.4 管理中心新增「日历时间轴」视图**：
               - 左侧月历支持按 **「修改日期 / 创建日期」** 切换，自动用双色圆点标记「有便签记录」与「有已完成待办」的日期，并显示本月活跃天数、记录数与完成待办数统计
               - 点击任意日期即可右侧回看当天记过的便签时间线（带精确时间、所属分组、待办进度）与当日已完成/未完成待办清单（支持直接勾选双向回写 `.md`、点击跳转来源便签、一键为当日补记便签），还可切换「本月全部时间轴」纵览整月
               - 联动纯离线农历与二十四节气，点击任意历史日期自动展示当日农历与节气
             - 内置 4 套清爽无卡顿皮肤：**青瓦炊烟**（默认 · 5 色 + 4 款田园意象）、**雪域圣山**（3 款高原天色 + 4 款西藏雪山景致）、极简雾白、暗夜护眼
             - 完整效率功能：16px 舒适大字与全局界面缩放、智能边缘自动吸附与窗口坐标记忆、桌面一键靠右/网格平铺、桌面分组/工作区切换、全局快速捕获条 (`Alt+Shift+Space`)、高清皮肤卡片长图导出 (`./data/exports/`)、行内计算器与折叠态待办摘要、加密便签闲置自动重锁、`[[便签双链]]` 自动补全与互跳。
-          files: BQ-portable-win64.zip
+          files: |
+            BQ-portable-win64.zip
+            src-tauri/target/release/BQ.exe
           make_latest: true

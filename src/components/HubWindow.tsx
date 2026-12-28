@@ -387,7 +387,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         onMouseDown={handleHeaderDrag}
       >
         <div className="flex items-center gap-3">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.4" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.5" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -413,7 +413,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.4 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.5 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
