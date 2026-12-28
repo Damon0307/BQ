@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Bold, CheckSquare, Clock, Code, Heading2, Minus, Quote } from "lucide-react";
 import { api } from "../lib/api";
 import { parseMarkdownLines, toggleTodoLineClient } from "../lib/markdown";
 import { SkinId } from "../types";
@@ -6,8 +7,10 @@ import { SkinId } from "../types";
 interface NoteEditorProps {
   content: string;
   skin: SkinId;
+  fontSize?: number;
   mode: "edit" | "preview";
   onChange: (nextContent: string) => void;
+  onChangeFontSize?: (nextSize: number) => void;
   onToggleMode: () => void;
 }
 
@@ -80,12 +83,53 @@ const ResolvedImage: React.FC<{ src: string; alt: string }> = ({ src, alt }) => 
 export const NoteEditor: React.FC<NoteEditorProps> = ({
   content,
   skin,
+  fontSize = 14,
   mode,
   onChange,
+  onChangeFontSize,
   onToggleMode,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isInk = skin === "ink-wash";
+  const clampedSize = Math.min(24, Math.max(12, fontSize || 14));
+
+  const insertSnippet = (before: string, after = "", placeholder = "") => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? content.length;
+    const end = el?.selectionEnd ?? content.length;
+    const selected = content.slice(start, end) || placeholder;
+    const next = content.slice(0, start) + before + selected + after + content.slice(end);
+    onChange(next);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      const cursor = start + before.length + selected.length;
+      el.selectionStart = el.selectionEnd = cursor;
+    });
+  };
+
+  const insertLinePrefix = (prefix: string) => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? content.length;
+    const lineStart = content.lastIndexOf("\n", start - 1) + 1;
+    const next = content.slice(0, lineStart) + prefix + content.slice(lineStart);
+    onChange(next);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      el.selectionStart = el.selectionEnd = start + prefix.length;
+    });
+  };
+
+  const insertTimestamp = () => {
+    const stamp = new Date().toLocaleString("zh-CN", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    insertSnippet(`[${stamp}] `);
+  };
 
   const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
@@ -123,7 +167,6 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       const pos = el.selectionStart;
       const lineStart = content.lastIndexOf("\n", pos - 1) + 1;
       const currentLine = content.slice(lineStart, pos);
-      // Auto-continue markdown todo / bullet lists
       const todoPrefix = currentLine.match(/^(\s*[-*]\s\[[ xX]\]\s)/);
       const bulletPrefix = currentLine.match(/^(\s*[-*]\s)/);
       if (todoPrefix) {
@@ -149,6 +192,97 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   if (mode === "edit") {
     return (
       <div className="relative flex h-full flex-col">
+        {/* Quick Markdown Formatting & Font Size Toolbar */}
+        <div
+          className="bq-no-drag flex shrink-0 items-center justify-between gap-1 border-b px-2 py-1 text-[11px]"
+          style={{
+            borderColor: "var(--bq-border)",
+            background: "var(--bq-surface)",
+            color: "var(--bq-text-muted)",
+          }}
+        >
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => insertLinePrefix("- [ ] ")}
+              title="插入待办项"
+              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+            >
+              <CheckSquare size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertLinePrefix("### ")}
+              title="标题"
+              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+            >
+              <Heading2 size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertSnippet("**", "**", "重点")}
+              title="加粗"
+              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+            >
+              <Bold size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertLinePrefix("> ")}
+              title="引用"
+              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+            >
+              <Quote size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertSnippet("`", "`", "code")}
+              title="行内代码"
+              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+            >
+              <Code size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertSnippet("\n---\n")}
+              title="分割线"
+              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+            >
+              <Minus size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={insertTimestamp}
+              title="插入当前时间戳"
+              className="rounded p-1 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
+            >
+              <Clock size={12} />
+            </button>
+          </div>
+
+          {onChangeFontSize && (
+            <div className="flex items-center gap-0.5 font-mono text-[10px]">
+              <button
+                type="button"
+                onClick={() => onChangeFontSize(Math.max(12, clampedSize - 1))}
+                title="缩小字号"
+                className="rounded px-1 py-0.5 hover:bg-black/10 cursor-pointer"
+              >
+                A-
+              </button>
+              <span className="opacity-70">{clampedSize}</span>
+              <button
+                type="button"
+                onClick={() => onChangeFontSize(Math.min(24, clampedSize + 1))}
+                title="放大字号"
+                className="rounded px-1 py-0.5 hover:bg-black/10 cursor-pointer"
+              >
+                A+
+              </button>
+            </div>
+          )}
+        </div>
+
         <textarea
           ref={textareaRef}
           value={content}
@@ -156,15 +290,19 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           onPaste={handlePaste}
           onKeyDown={handleKeyDown}
           placeholder="写点什么... 支持 Markdown、- [ ] 待办清单，或 Ctrl+V 直接粘贴截图"
-          className="h-full w-full resize-none bg-transparent px-3.5 py-2.5 text-[14px] leading-[1.7] outline-none placeholder:opacity-45"
-          style={{ color: "var(--bq-text)", fontFamily: "var(--bq-font-body)" }}
+          className="h-full w-full flex-1 resize-none bg-transparent px-3.5 py-2.5 leading-[1.7] outline-none placeholder:opacity-45"
+          style={{
+            color: "var(--bq-text)",
+            fontFamily: "var(--bq-font-body)",
+            fontSize: `${clampedSize}px`,
+          }}
           spellCheck={false}
         />
       </div>
     );
   }
 
-  // Interactive Markdown Preview (clickable checkboxes + inline images + code blocks)
+  // Interactive Markdown Preview
   const parsed = parseMarkdownLines(content);
   const renderedBlocks: React.ReactNode[] = [];
   let inCode = false;
@@ -193,6 +331,17 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
     if (line.kind === "empty") {
       renderedBlocks.push(<div key={`empty-${idx}`} className="h-2" />);
+      return;
+    }
+
+    if (line.kind === "text" && line.text.trim() === "---") {
+      renderedBlocks.push(
+        <hr
+          key={`hr-${idx}`}
+          className="my-2.5 border-0 border-t"
+          style={{ borderColor: "var(--bq-border)" }}
+        />
+      );
       return;
     }
 
@@ -282,7 +431,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     if (line.kind === "bullet") {
       renderedBlocks.push(
         <div key={`b-${idx}`} className="my-0.5 flex items-start gap-2 pl-1">
-          <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full opacity-55" style={{ background: "var(--bq-accent)" }} />
+          <span
+            className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full opacity-60"
+            style={{ background: "var(--bq-accent)" }}
+          />
           <span>{renderInline(line.text)}</span>
         </div>
       );
@@ -307,16 +459,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   return (
     <div
       className="bq-markdown h-full w-full overflow-y-auto px-3.5 py-2.5"
+      style={{ fontSize: `${clampedSize}px` }}
       onDoubleClick={onToggleMode}
       title="双击切回编辑模式"
     >
       {content.trim() ? (
         renderedBlocks
       ) : (
-        <div
-          className="cursor-text text-sm opacity-45"
-          onClick={onToggleMode}
-        >
+        <div className="cursor-text opacity-45" onClick={onToggleMode}>
           点击或双击开始记录...
         </div>
       )}

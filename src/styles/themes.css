@@ -7,19 +7,19 @@
    ========================================================================== */
 
 .bq-skin {
-  --bq-bg: #fff8cc;
-  --bq-bg-header: #f8eb9c;
-  --bq-surface: rgba(255, 255, 255, 0.55);
-  --bq-border: rgba(180, 152, 60, 0.28);
-  --bq-text: #342d1a;
-  --bq-text-muted: #786a43;
-  --bq-accent: #c58210;
-  --bq-accent-soft: rgba(197, 130, 16, 0.14);
+  --bq-bg: #eef5f2;
+  --bq-bg-header: #dcebe5;
+  --bq-surface: rgba(255, 255, 255, 0.68);
+  --bq-border: rgba(33, 116, 105, 0.24);
+  --bq-text: #162925;
+  --bq-text-muted: #466660;
+  --bq-accent: #1f766a;
+  --bq-accent-soft: rgba(31, 118, 106, 0.12);
   --bq-danger: #c43c35;
-  --bq-code-bg: rgba(120, 96, 20, 0.08);
-  --bq-shadow: 0 12px 32px rgba(45, 36, 12, 0.16), 0 2px 6px rgba(45, 36, 12, 0.08);
-  --bq-scrollbar: rgba(120, 106, 67, 0.25);
-  --bq-scrollbar-hover: rgba(120, 106, 67, 0.45);
+  --bq-code-bg: rgba(26, 78, 70, 0.075);
+  --bq-shadow: 0 12px 32px rgba(18, 44, 39, 0.15), 0 2px 6px rgba(18, 44, 39, 0.07);
+  --bq-scrollbar: rgba(45, 92, 84, 0.25);
+  --bq-scrollbar-hover: rgba(45, 92, 84, 0.45);
   --bq-radius: 12px;
   --bq-font-body: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   --bq-font-title: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
@@ -35,50 +35,67 @@
   transition: background-color 0.22s ease, border-color 0.22s ease, color 0.22s ease;
 }
 
-/* ---- 1. Classic Paper (暖纸便利贴 5色) ---- */
+/* ---- 1. Celadon Smoke (青瓦炊烟 — 5 crisp celadon & countryside tones) ---- */
+.bq-skin[data-skin="classic-paper"] {
+  background-image:
+    radial-gradient(ellipse at 14% 8%, rgba(255, 255, 255, 0.72) 0%, transparent 56%),
+    radial-gradient(ellipse at 88% 92%, rgba(164, 204, 194, 0.24) 0%, transparent 62%);
+}
+
+/* Default 青烟 (also maps legacy "yellow" for backward compatibility) */
+.bq-skin[data-skin="classic-paper"][data-paper="celadon"],
 .bq-skin[data-skin="classic-paper"][data-paper="yellow"] {
-  --bq-bg: #fff8cf;
-  --bq-bg-header: #f8eb9f;
-  --bq-border: rgba(185, 154, 52, 0.34);
-  --bq-text: #362e18;
-  --bq-text-muted: #7d6d40;
-  --bq-accent: #be7e0e;
+  --bq-bg: #eef5f2;
+  --bq-bg-header: #dcebe5;
+  --bq-border: rgba(31, 118, 106, 0.26);
+  --bq-text: #152824;
+  --bq-text-muted: #45655f;
+  --bq-accent: #1d7569;
+  --bq-accent-soft: rgba(29, 117, 105, 0.13);
 }
 
+/* 竹青 */
 .bq-skin[data-skin="classic-paper"][data-paper="mint"] {
-  --bq-bg: #e6f6ec;
-  --bq-bg-header: #cdebd8;
-  --bq-border: rgba(65, 145, 101, 0.28);
-  --bq-text: #1b3628;
-  --bq-text-muted: #4b745d;
-  --bq-accent: #218253;
+  --bq-bg: #eaf4ee;
+  --bq-bg-header: #d4e8dc;
+  --bq-border: rgba(45, 128, 86, 0.26);
+  --bq-text: #162b20;
+  --bq-text-muted: #446955;
+  --bq-accent: #227d50;
+  --bq-accent-soft: rgba(34, 125, 80, 0.13);
 }
 
-.bq-skin[data-skin="classic-paper"][data-paper="sakura"] {
-  --bq-bg: #fcecf0;
-  --bq-bg-header: #f7d6df;
-  --bq-border: rgba(196, 108, 134, 0.28);
-  --bq-text: #3d1f28;
-  --bq-text-muted: #845261;
-  --bq-accent: #c5486e;
-}
-
+/* 远黛 */
 .bq-skin[data-skin="classic-paper"][data-paper="sky"] {
-  --bq-bg: #e8f3fc;
-  --bq-bg-header: #cfe5f8;
-  --bq-border: rgba(74, 132, 189, 0.28);
-  --bq-text: #1a2d40;
-  --bq-text-muted: #4b6d8a;
-  --bq-accent: #246eb9;
+  --bq-bg: #ecf3f8;
+  --bq-bg-header: #d7e6f1;
+  --bq-border: rgba(54, 109, 152, 0.26);
+  --bq-text: #162636;
+  --bq-text-muted: #496680;
+  --bq-accent: #296b9e;
+  --bq-accent-soft: rgba(41, 107, 158, 0.13);
 }
 
+/* 晨雾 */
 .bq-skin[data-skin="classic-paper"][data-paper="ivory"] {
-  --bq-bg: #faf6ef;
-  --bq-bg-header: #efe7da;
-  --bq-border: rgba(154, 138, 114, 0.3);
-  --bq-text: #2e2923;
-  --bq-text-muted: #71675b;
-  --bq-accent: #916a3f;
+  --bq-bg: #f4f7f6;
+  --bq-bg-header: #e4ecea;
+  --bq-border: rgba(74, 104, 100, 0.24);
+  --bq-text: #1c2826;
+  --bq-text-muted: #536966;
+  --bq-accent: #2c6f68;
+  --bq-accent-soft: rgba(44, 111, 104, 0.12);
+}
+
+/* 浅麦 (crisp warm wheat with high contrast) */
+.bq-skin[data-skin="classic-paper"][data-paper="sakura"] {
+  --bq-bg: #f6f3ea;
+  --bq-bg-header: #eae3d2;
+  --bq-border: rgba(132, 110, 72, 0.26);
+  --bq-text: #272219;
+  --bq-text-muted: #665b47;
+  --bq-accent: #8f6327;
+  --bq-accent-soft: rgba(143, 99, 39, 0.13);
 }
 
 /* ---- 2. Minimal Light (极简雾白 · Win11 亚克力感) ---- */

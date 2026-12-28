@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { computeLineDiff } from "../diff";
-import { parseMarkdownLines, toggleTodoLineClient } from "../markdown";
+import {
+  getTodoStats,
+  parseMarkdownLines,
+  sortCompletedTodosToBottom,
+  toggleTodoLineClient,
+} from "../markdown";
 
 describe("markdown & todo helpers", () => {
   it("parses headings, quotes, todos, code fences, and images", () => {
@@ -29,6 +34,20 @@ describe("markdown & todo helpers", () => {
     expect(toggled).toBe("标题\n  - [x] 缩进任务\n- [x] 已完成");
     const untoggled = toggleTodoLineClient(toggled, 3, false);
     expect(untoggled).toBe("标题\n  - [x] 缩进任务\n- [ ] 已完成");
+  });
+
+  it("computes todo progress and sinks completed items to bottom of each block", () => {
+    const raw = [
+      "### 清单",
+      "- [x] 已完成A",
+      "- [ ] 待办1",
+      "- [x] 已完成B",
+      "- [ ] 待办2",
+    ].join("\n");
+    expect(getTodoStats(raw)).toEqual({ done: 2, total: 4 });
+    expect(sortCompletedTodosToBottom(raw)).toBe(
+      ["### 清单", "- [ ] 待办1", "- [ ] 待办2", "- [x] 已完成A", "- [x] 已完成B"].join("\n")
+    );
   });
 });
 

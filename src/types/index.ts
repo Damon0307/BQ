@@ -4,7 +4,7 @@ export type SkinId =
   | "midnight-dark"
   | "ink-wash";
 
-export type PaperColor = "yellow" | "mint" | "sakura" | "sky" | "ivory";
+export type PaperColor = "celadon" | "yellow" | "mint" | "sakura" | "sky" | "ivory";
 export type InkVariant = "xuan" | "songyan";
 export type InkWatermark = "mountain" | "bamboo" | "plum" | "none";
 export type InkFontStyle = "kai" | "song" | "sans";
@@ -34,6 +34,7 @@ export interface Note {
   click_through: boolean;
   edge_dock: EdgeDock | string;
   opacity: number;
+  font_size: number;
   bounds: NoteBounds;
   archived: boolean;
   deleted: boolean;
@@ -56,6 +57,7 @@ export interface NoteUpdatePayload {
   click_through?: boolean;
   edge_dock?: string;
   opacity?: number;
+  font_size?: number;
   bounds?: NoteBounds;
   archived?: boolean;
 }

@@ -285,3 +285,99 @@ export const VermilionSeal: React.FC<{
     {char}
   </button>
 );
+
+/**
+ * Pure vector SVG countryside celadon roof eaves + gently curling chimney smoke (青瓦炊烟).
+ * Rendered at airy low opacity in the corner so note text stays crystal clear.
+ */
+export const CeladonSmokeDecorations: React.FC<{ tone?: string }> = ({
+  tone = "celadon",
+}) => {
+  const palette: Record<string, { roof: string; smoke: string; hill: string }> = {
+    celadon: { roof: "#1f5f56", smoke: "#4c8f85", hill: "#6ca69c" },
+    yellow: { roof: "#1f5f56", smoke: "#4c8f85", hill: "#6ca69c" },
+    mint: { roof: "#206644", smoke: "#4d9470", hill: "#73ae8e" },
+    sky: { roof: "#24567e", smoke: "#5286ad", hill: "#78a4c5" },
+    ivory: { roof: "#365f5b", smoke: "#638a85", hill: "#88a8a3" },
+    sakura: { roof: "#755224", smoke: "#9e7d4f", hill: "#bba077" },
+  };
+  const colors = palette[tone] ?? palette.celadon;
+
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+      aria-hidden="true"
+    >
+      <svg
+        className="absolute right-0 bottom-0 h-44 w-64"
+        style={{ opacity: 0.13 }}
+        viewBox="0 0 300 200"
+        fill="none"
+        preserveAspectRatio="xMaxYMax slice"
+      >
+        <defs>
+          <linearGradient id="bq-smoke-grad" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor={colors.smoke} stopOpacity="0.85" />
+            <stop offset="55%" stopColor={colors.smoke} stopOpacity="0.42" />
+            <stop offset="100%" stopColor={colors.smoke} stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="bq-hill-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={colors.hill} stopOpacity="0.55" />
+            <stop offset="100%" stopColor={colors.hill} stopOpacity="0.04" />
+          </linearGradient>
+        </defs>
+
+        {/* Distant countryside misty hills */}
+        <path
+          d="M25 200 Q90 144 156 158 Q218 130 300 148 L300 200 Z"
+          fill="url(#bq-hill-grad)"
+        />
+
+        {/* Soft curling cooking smoke rising from the cottage chimney */}
+        <path
+          d="M236 130 C234 114 249 106 244 88 C239 72 256 62 249 42 C245 30 254 20 262 12"
+          stroke="url(#bq-smoke-grad)"
+          strokeWidth="6.5"
+          strokeLinecap="round"
+        />
+        <path
+          d="M239 126 C246 112 234 98 248 82 C258 70 245 54 258 34"
+          stroke="url(#bq-smoke-grad)"
+          strokeWidth="3.2"
+          strokeLinecap="round"
+          opacity="0.7"
+        />
+
+        {/* Chimney */}
+        <rect x="232" y="130" width="9" height="16" rx="1.2" fill={colors.roof} />
+
+        {/* Countryside celadon tiled roofs (青瓦飞檐) */}
+        <path
+          d="M150 176 Q196 146 242 138 Q268 148 294 166 L284 170 Q258 154 240 148 Q200 156 160 180 Z"
+          fill={colors.roof}
+        />
+        <path
+          d="M174 176 L278 176 L278 200 L174 200 Z"
+          fill={colors.roof}
+          opacity="0.45"
+        />
+        {/* Secondary lower eave */}
+        <path
+          d="M104 188 Q138 168 174 165 Q194 173 212 184 L204 187 Q188 178 173 173 Q142 177 112 192 Z"
+          fill={colors.roof}
+          opacity="0.82"
+        />
+        {/* Warm tiny window pane */}
+        <rect
+          x="218"
+          y="179"
+          width="14"
+          height="11"
+          rx="1.5"
+          fill="#ffffff"
+          opacity="0.65"
+        />
+      </svg>
+    </div>
+  );
+};

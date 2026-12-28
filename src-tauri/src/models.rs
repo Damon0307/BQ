@@ -77,6 +77,8 @@ pub struct Note {
     /// none | top | left | right
     pub edge_dock: String,
     pub opacity: f64,
+    #[serde(default = "default_font_size")]
+    pub font_size: u16,
     pub bounds: NoteBounds,
     pub archived: bool,
     pub deleted: bool,
@@ -84,6 +86,10 @@ pub struct Note {
     pub file_path: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+fn default_font_size() -> u16 {
+    14
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +107,7 @@ pub struct NoteUpdatePayload {
     pub click_through: Option<bool>,
     pub edge_dock: Option<String>,
     pub opacity: Option<f64>,
+    pub font_size: Option<u16>,
     pub bounds: Option<NoteBounds>,
     pub archived: Option<bool>,
 }
@@ -200,7 +207,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             default_skin: SkinId::InkWash,
-            default_paper_color: "yellow".into(),
+            default_paper_color: "celadon".into(),
             default_ink_variant: "xuan".into(),
             default_ink_watermark: "mountain".into(),
             ink_font_style: "kai".into(),

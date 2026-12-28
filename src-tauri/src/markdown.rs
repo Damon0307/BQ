@@ -30,6 +30,8 @@ struct Frontmatter {
     edge_dock: String,
     #[serde(default = "default_opacity")]
     opacity: f64,
+    #[serde(default = "default_font_size")]
+    font_size: u16,
     #[serde(default)]
     bounds: NoteBounds,
     #[serde(default)]
@@ -41,7 +43,7 @@ struct Frontmatter {
 }
 
 fn default_paper_color() -> String {
-    "yellow".into()
+    "celadon".into()
 }
 fn default_ink_variant() -> String {
     "xuan".into()
@@ -54,6 +56,9 @@ fn default_edge_dock() -> String {
 }
 fn default_opacity() -> f64 {
     0.98
+}
+fn default_font_size() -> u16 {
+    14
 }
 
 pub fn content_hash(raw: &str) -> String {
@@ -77,6 +82,7 @@ pub fn serialize_note_markdown(note: &Note) -> Result<String, String> {
         click_through: note.click_through,
         edge_dock: note.edge_dock.clone(),
         opacity: note.opacity,
+        font_size: note.font_size.clamp(12, 24),
         bounds: note.bounds.clone(),
         archived: note.archived,
         created_at: note.created_at.clone(),
@@ -111,6 +117,7 @@ pub fn parse_note_markdown(raw: &str, file_path: &str, deleted: bool) -> Note {
                     click_through: fm.click_through,
                     edge_dock: fm.edge_dock,
                     opacity: fm.opacity.clamp(0.25, 1.0),
+                    font_size: fm.font_size.clamp(12, 24),
                     bounds: fm.bounds,
                     archived: fm.archived,
                     deleted,
@@ -153,6 +160,7 @@ pub fn parse_note_markdown(raw: &str, file_path: &str, deleted: bool) -> Note {
         click_through: false,
         edge_dock: default_edge_dock(),
         opacity: default_opacity(),
+        font_size: default_font_size(),
         bounds: NoteBounds::default(),
         archived: false,
         deleted,
@@ -280,6 +288,7 @@ mod tests {
             click_through: false,
             edge_dock: "none".into(),
             opacity: 0.95,
+            font_size: 14,
             bounds: NoteBounds::default(),
             archived: false,
             deleted: false,

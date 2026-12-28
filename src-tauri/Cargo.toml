@@ -1,6 +1,6 @@
 [package]
 name = "bq-notes"
-version = "0.1.0"
+version = "0.2.0"
 description = "BQ - Windows Portable Sticky Notes with Chinese Ink Wash Aesthetics"
 authors = ["BQ Contributors"]
 edition = "2021"
@@ -55,6 +55,6 @@ tempfile = "3"
 [profile.release]
 panic = "abort"
 codegen-units = 1
-lto = true
+lto = "thin"
 opt-level = "s"
 strip = true

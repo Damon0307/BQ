@@ -24,6 +24,11 @@ use windows::{
     toggle_all_notes, toggle_boss_key, unlock_all_click_through, AppState,
 };
 
+pub fn reload_shortcuts(app: &tauri::AppHandle, state: &AppState) {
+    let _ = app.global_shortcut().unregister_all();
+    register_shortcuts(app, state);
+}
+
 fn register_shortcuts(app: &tauri::AppHandle, state: &AppState) {
     let cfg = match state.storage.lock() {
         Ok(g) => g.load_config(),
@@ -90,7 +95,7 @@ fn register_shortcuts(app: &tauri::AppHandle, state: &AppState) {
 fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let open_hub = MenuItem::with_id(app, "open_hub", "打开管理中心 / 全局搜索", true, None::<&str>)?;
     let new_ink = MenuItem::with_id(app, "new_ink", "新建水墨丹青便签", true, None::<&str>)?;
-    let new_note = MenuItem::with_id(app, "new_note", "新建日常便签", true, None::<&str>)?;
+    let new_note = MenuItem::with_id(app, "new_note", "新建青瓦炊烟便签", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let capture = MenuItem::with_id(app, "capture", "轻量截图贴图", true, None::<&str>)?;
     let clipboard = MenuItem::with_id(app, "clipboard", "剪贴板历史", true, None::<&str>)?;
@@ -276,6 +281,7 @@ pub fn run() {
             commands::pin_image_to_note,
             commands::get_config,
             commands::save_config,
+            commands::open_portable_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BQ portable notes");

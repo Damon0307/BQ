@@ -17,10 +17,10 @@ interface SkinPickerProps {
 const SKINS: { id: SkinId; name: string; desc: string; swatch: string; border: string }[] = [
   {
     id: "classic-paper",
-    name: "暖纸便利贴",
-    desc: "经典柔彩",
-    swatch: "linear-gradient(135deg, #fff8cf 0%, #f8eb9f 100%)",
-    border: "#d4b54a",
+    name: "青瓦炊烟",
+    desc: "田园青色·清透",
+    swatch: "linear-gradient(135deg, #eef5f2 0%, #c8e0d7 100%)",
+    border: "#25786c",
   },
   {
     id: "minimal-light",
@@ -47,11 +47,11 @@ const SKINS: { id: SkinId; name: string; desc: string; swatch: string; border: s
 ];
 
 const PAPER_COLORS: { id: PaperColor; label: string; color: string }[] = [
-  { id: "yellow", label: "鹅黄", color: "#fde88a" },
-  { id: "mint", label: "青柠", color: "#bfe8cf" },
-  { id: "sakura", label: "樱粉", color: "#f6cbd7" },
-  { id: "sky", label: "晴蓝", color: "#c4e0f8" },
-  { id: "ivory", label: "暖白", color: "#efe6d8" },
+  { id: "celadon", label: "青烟（默认）", color: "#cfe5dc" },
+  { id: "mint", label: "竹青", color: "#c4e2d1" },
+  { id: "sky", label: "远黛", color: "#cadfed" },
+  { id: "ivory", label: "晨雾", color: "#dce7e4" },
+  { id: "sakura", label: "浅麦", color: "#e8dfc9" },
 ];
 
 const INK_WATERMARKS: { id: InkWatermark; label: string }[] = [

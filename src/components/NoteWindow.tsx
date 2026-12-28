@@ -1,8 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDownWideNarrow,
   Bell,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Eye,
   Ghost,
   History,
@@ -11,6 +14,7 @@ import {
   PanelTop,
   Pencil,
   Pin,
+  Tag,
   Timer,
   Trash2,
   Unlock,
@@ -18,8 +22,14 @@ import {
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isTauriRuntime } from "../lib/api";
+import { getTodoStats, sortCompletedTodosToBottom } from "../lib/markdown";
 import { InkFontStyle, Note, NoteUpdatePayload, Reminder } from "../types";
-import { InkBrushDivider, InkDecorations, VermilionSeal } from "./InkDecorations";
+import {
+  CeladonSmokeDecorations,
+  InkBrushDivider,
+  InkDecorations,
+  VermilionSeal,
+} from "./InkDecorations";
 import { LockOverlay } from "./LockOverlay";
 import { NoteEditor } from "./NoteEditor";
 import { PomodoroBar } from "./PomodoroBar";
@@ -63,11 +73,17 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const [showPomodoro, setShowPomodoro] = useState(false);
   const [showRevisions, setShowRevisions] = useState(false);
   const [showReminder, setShowReminder] = useState(false);
+  const [showTagInput, setShowTagInput] = useState(false);
+  const [tagDraft, setTagDraft] = useState("");
+  const [copiedMd, setCopiedMd] = useState(false);
   const [lockModal, setLockModal] = useState<"set-lock" | "remove-lock" | null>(null);
   const [dockPeeking, setDockPeeking] = useState(false);
 
   const saveTimerRef = useRef<number | null>(null);
   const isInk = note.skin === "ink-wash";
+  const isCeladon = note.skin === "classic-paper";
+
+  const todoStats = useMemo(() => getTodoStats(content), [content]);
 
   useEffect(() => {
     setTitle(note.title);
@@ -134,6 +150,38 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     }
   };
 
+  const handleAddTag = async () => {
+    const clean = tagDraft.trim().replace(/^#+/, "");
+    if (!clean) {
+      setShowTagInput(false);
+      return;
+    }
+    if (!note.tags.includes(clean)) {
+      await commitUpdate({ tags: [...note.tags, clean] });
+    }
+    setTagDraft("");
+    setShowTagInput(false);
+  };
+
+  const handleRemoveTag = async (tag: string) => {
+    await commitUpdate({ tags: note.tags.filter((t) => t !== tag) });
+  };
+
+  const handleSinkCompletedTodos = async () => {
+    const sorted = sortCompletedTodosToBottom(content);
+    if (sorted !== content) {
+      setContent(sorted);
+      await commitUpdate({ content: sorted });
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    const md = `# ${title}\n\n${content}`;
+    await api.copyTextToClipboard(md);
+    setCopiedMd(true);
+    window.setTimeout(() => setCopiedMd(false), 1400);
+  };
+
   const handleClose = async () => {
     if (isStandaloneWindow && isTauriRuntime()) {
       await getCurrentWindow().close();
@@ -162,13 +210,14 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       onMouseLeave={handleMouseLeaveDock}
       onMouseEnter={handleMouseEnterDock}
     >
-      {/* Pure vector Chinese Ink Wash background texture & corner art */}
+      {/* Pure vector skin atmosphere layers */}
       {isInk && (
         <InkDecorations
           watermark={note.ink_watermark}
           variant={note.ink_variant}
         />
       )}
+      {isCeladon && <CeladonSmokeDecorations tone={note.paper_color} />}
 
       {/* Custom Frameless Title Bar */}
       <header
@@ -244,7 +293,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           <button
             type="button"
             onClick={() => setMode((m) => (m === "edit" ? "preview" : "edit"))}
-            title={mode === "edit" ? "切换预览 / 勾选待办" : "切换编辑源码"}
+            title={mode === "edit" ? "切换预览 / 勾选待办" : "切换编辑源码（含格式工具条）"}
             className="rounded p-1 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
           >
             {mode === "edit" ? <Eye size={13} /> : <Pencil size={13} />}
@@ -256,7 +305,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
               setShowSkinPicker((v) => !v);
               setShowReminder(false);
             }}
-            title="更换皮肤与水墨意象"
+            title="更换皮肤与字号/透明度"
             className="rounded p-1 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
             style={showSkinPicker ? { color: "var(--bq-accent)", opacity: 1 } : undefined}
           >
@@ -309,7 +358,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       {/* Dry-brush ink divider for Ink Wash skin */}
       {isInk && !note.collapsed && <InkBrushDivider variant={note.ink_variant} />}
 
-      {/* Skin Picker Popover */}
+      {/* Skin + Opacity + Font Size Popover */}
       {showSkinPicker && !note.collapsed && (
         <div
           className="bq-no-drag absolute top-11 right-2.5 z-40 w-64 rounded-xl border p-3 shadow-xl"
@@ -326,23 +375,42 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             onChange={(patch) => void commitUpdate(patch)}
           />
           <div
-            className="mt-3 border-t pt-2.5 text-xs"
+            className="mt-3 space-y-2 border-t pt-2.5 text-xs"
             style={{ borderColor: "var(--bq-border)" }}
           >
-            <div className="mb-1 flex items-center justify-between opacity-75">
-              <span>窗口透明度 (Ctrl+滚轮)</span>
-              <span className="font-mono">{Math.round(note.opacity * 100)}%</span>
+            <div>
+              <div className="mb-1 flex items-center justify-between opacity-75">
+                <span>正文清晰字号</span>
+                <span className="font-mono">{note.font_size || 14}px</span>
+              </div>
+              <input
+                type="range"
+                min={12}
+                max={22}
+                value={note.font_size || 14}
+                onChange={(e) =>
+                  void commitUpdate({ font_size: Number(e.target.value) })
+                }
+                className="w-full accent-[var(--bq-accent)]"
+              />
             </div>
-            <input
-              type="range"
-              min={30}
-              max={100}
-              value={Math.round(note.opacity * 100)}
-              onChange={(e) =>
-                void commitUpdate({ opacity: Number(e.target.value) / 100 })
-              }
-              className="w-full accent-[var(--bq-accent)]"
-            />
+
+            <div>
+              <div className="mb-1 flex items-center justify-between opacity-75">
+                <span>窗口透明度 (Ctrl+滚轮)</span>
+                <span className="font-mono">{Math.round(note.opacity * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={30}
+                max={100}
+                value={Math.round(note.opacity * 100)}
+                onChange={(e) =>
+                  void commitUpdate({ opacity: Number(e.target.value) / 100 })
+                }
+                className="w-full accent-[var(--bq-accent)]"
+              />
+            </div>
           </div>
         </div>
       )}
@@ -365,29 +433,85 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             <PomodoroBar skin={note.skin} onClose={() => setShowPomodoro(false)} />
           )}
 
+          {/* Compact Tags Strip (shown if tags exist or adding a tag) */}
+          {(note.tags.length > 0 || showTagInput) && (
+            <div
+              className="bq-no-drag relative z-10 flex flex-wrap items-center gap-1 px-3 pt-1.5 text-[11px]"
+              style={{ color: "var(--bq-text-muted)" }}
+            >
+              {note.tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px]"
+                  style={{
+                    background: "var(--bq-accent-soft)",
+                    color: "var(--bq-accent)",
+                  }}
+                >
+                  #{tag}
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveTag(tag)}
+                    className="opacity-65 hover:opacity-100 cursor-pointer"
+                    title="移除标签"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {showTagInput && (
+                <input
+                  type="text"
+                  value={tagDraft}
+                  onChange={(e) => setTagDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleAddTag();
+                    } else if (e.key === "Escape") {
+                      setShowTagInput(false);
+                      setTagDraft("");
+                    }
+                  }}
+                  onBlur={() => void handleAddTag()}
+                  autoFocus
+                  placeholder="输入标签回车"
+                  className="w-24 rounded-full border px-2 py-0.5 text-[10px] outline-none"
+                  style={{
+                    borderColor: "var(--bq-accent)",
+                    background: "var(--bq-surface)",
+                    color: "var(--bq-text)",
+                  }}
+                />
+              )}
+            </div>
+          )}
+
           <div className="relative z-10 min-h-0 flex-1 overflow-hidden">
             <NoteEditor
               content={content}
               skin={note.skin}
+              fontSize={note.font_size || 14}
               mode={mode}
               onChange={(next) => {
                 setContent(next);
                 scheduleContentSave(title, next);
               }}
+              onChangeFontSize={(sz) => void commitUpdate({ font_size: sz })}
               onToggleMode={() => setMode((m) => (m === "edit" ? "preview" : "edit"))}
             />
           </div>
 
           {/* Slim Bottom Status & Power-User Bar */}
           <footer
-            className="bq-no-drag relative z-10 flex items-center justify-between border-t px-2.5 py-1 text-[11px]"
+            className="bq-no-drag relative z-10 flex items-center justify-between border-t px-2 py-1 text-[11px]"
             style={{
               borderColor: "var(--bq-border)",
               color: "var(--bq-text-muted)",
               background: "var(--bq-surface)",
             }}
           >
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => void commitUpdate({ click_through: !note.click_through })}
@@ -425,9 +549,46 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
                         : "右贴"}
                 </span>
               </button>
+
+              {todoStats.total > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleSinkCompletedTodos()}
+                  title="点击一键将已完成待办沉底"
+                  className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] transition hover:bg-black/10 cursor-pointer"
+                  style={{
+                    color:
+                      todoStats.done === todoStats.total
+                        ? "var(--bq-accent)"
+                        : "var(--bq-text-muted)",
+                  }}
+                >
+                  <ArrowDownWideNarrow size={11} />
+                  {todoStats.done}/{todoStats.total}
+                </button>
+              )}
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setShowTagInput(true)}
+                title="添加 #标签"
+                className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
+              >
+                <Tag size={12} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCopyMarkdown()}
+                title="一键复制 Markdown 全文"
+                className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
+                style={copiedMd ? { color: "var(--bq-accent)" } : undefined}
+              >
+                {copiedMd ? <Check size={12} /> : <Copy size={12} />}
+              </button>
+
               <button
                 type="button"
                 onClick={() => setShowRevisions(true)}

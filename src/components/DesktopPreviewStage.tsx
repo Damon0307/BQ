@@ -132,10 +132,10 @@ export const DesktopPreviewStage: React.FC = () => {
           <button
             type="button"
             onClick={() => void handleCreate("classic-paper")}
-            className="flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1 text-[11px] hover:bg-white/20 cursor-pointer"
+            className="flex items-center gap-1 rounded-md bg-[#1f766a] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#258a7c] cursor-pointer"
           >
             <Plus size={12} />
-            便利贴
+            青瓦炊烟
           </button>
           <button
             type="button"

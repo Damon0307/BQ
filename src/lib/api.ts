@@ -56,6 +56,7 @@ function createInitialMockState(): MockState {
       click_through: false,
       edge_dock: "none",
       opacity: 0.98,
+      font_size: 14,
       bounds: { x: 40, y: 54, w: 350, h: 390 },
       archived: false,
       deleted: false,
@@ -65,11 +66,11 @@ function createInitialMockState(): MockState {
     },
     {
       id: n2Id,
-      title: "今日待办清单",
+      title: "青瓦炊烟 · 今日待办",
       content:
-        "便签里的 `- [ ]` 任务会自动汇总到管理中心的「待办汇总」：\n\n- [ ] 整理本周工作周报\n- [ ] 回复产品方案邮件\n- [ ] 启动顶部 **番茄钟** 专注 25 分钟\n- [x] 支持双向勾选回写本地 `.md` 文件",
+        "> 远山淡影，炊烟袅袅，清透青色护眼又清晰。\n\n- [ ] 整理本周工作周报\n- [ ] 试试编辑模式顶部的 **快捷格式条** 与字号 `A-/A+`\n- [ ] 点击底栏按钮一键将「已完成待办沉底」\n- [x] 支持双向勾选回写本地 `.md` 文件",
       skin: "classic-paper",
-      paper_color: "yellow",
+      paper_color: "celadon",
       ink_variant: "xuan",
       ink_watermark: "none",
       tags: ["待办", "工作"],
@@ -80,10 +81,11 @@ function createInitialMockState(): MockState {
       click_through: false,
       edge_dock: "none",
       opacity: 0.98,
+      font_size: 14,
       bounds: { x: 416, y: 66, w: 325, h: 345 },
       archived: false,
       deleted: false,
-      file_path: "./data/notes/今日待办清单-paper02.md",
+      file_path: "./data/notes/青瓦炊烟-celadon02.md",
       created_at: now,
       updated_at: now,
     },
@@ -91,7 +93,7 @@ function createInitialMockState(): MockState {
       id: n3Id,
       title: "快捷键与隐私锁",
       content:
-        "```text\nAlt+Shift+N  新建桌面便签\nAlt+Shift+F  全局秒搜 / 管理中心\nAlt+Shift+A  轻量截图并贴图到桌面\nAlt+Shift+V  剪贴板历史 → 一键转便签\nAlt+Shift+Q  老板键（隐藏/恢复全部）\nAlt+Shift+T  解除所有鼠标穿透\n```\n\n- [ ] 试试点击标题栏「锁」图标给敏感便签加密",
+        "```text\nAlt+Shift+N  新建桌面便签\nAlt+Shift+F  全局秒搜 / 管理中心\nAlt+Shift+A  轻量截图并贴图到桌面\nAlt+Shift+V  剪贴板历史 → 一键转便签\nAlt+Shift+Q  老板键（隐藏/恢复全部）\nAlt+Shift+T  解除所有鼠标穿透\n```\n\n- [ ] 设置中可直接点击修改任意全局快捷键并实时生效",
       skin: "midnight-dark",
       paper_color: "ivory",
       ink_variant: "songyan",
@@ -104,6 +106,7 @@ function createInitialMockState(): MockState {
       click_through: false,
       edge_dock: "none",
       opacity: 0.97,
+      font_size: 14,
       bounds: { x: 766, y: 80, w: 335, h: 335 },
       archived: false,
       deleted: false,
@@ -115,7 +118,7 @@ function createInitialMockState(): MockState {
       id: n4Id,
       title: "极简雾白 · 灵感速记",
       content:
-        "### Win11 雾面质感\n干净克制的浅色透明面板，适合白天放在桌面侧边随时查阅。\n\n- [ ] 拖到屏幕边缘体验「贴边隐藏」\n- [ ] 在「剪贴板历史」把常用代码片段一键钉到桌面",
+        "### Win11 雾面质感\n干净克制的浅色透明面板，适合白天放在桌面侧边随时查阅。\n\n- [ ] 拖到屏幕边缘体验「贴边隐藏」\n- [ ] 在管理中心按 `#标签` 快速筛选便签",
       skin: "minimal-light",
       paper_color: "ivory",
       ink_variant: "xuan",
@@ -128,6 +131,7 @@ function createInitialMockState(): MockState {
       click_through: false,
       edge_dock: "none",
       opacity: 0.96,
+      font_size: 14,
       bounds: { x: 430, y: 435, w: 330, h: 250 },
       archived: false,
       deleted: false,
@@ -191,7 +195,7 @@ function createInitialMockState(): MockState {
     assets: {},
     config: {
       default_skin: "ink-wash",
-      default_paper_color: "yellow",
+      default_paper_color: "celadon",
       default_ink_variant: "xuan",
       default_ink_watermark: "mountain",
       ink_font_style: "kai",
@@ -296,6 +300,7 @@ export const api = {
       click_through: false,
       edge_dock: "none",
       opacity: 0.98,
+      font_size: 14,
       bounds: { x: 100 + offset, y: 90 + offset, w: 340, h: 370 },
       archived: false,
       deleted: false,
@@ -708,5 +713,12 @@ export const api = {
     st.config = config;
     saveMock(st);
     return config;
+  },
+
+  async openPortableDir(): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("open_portable_dir");
+    }
+    return loadMock().config.portable_dir;
   },
 };

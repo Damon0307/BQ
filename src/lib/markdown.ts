@@ -155,3 +155,69 @@ export function parseMarkdownLines(content: string): ParsedLine[] {
 
   return result;
 }
+
+export function getTodoStats(content: string): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+  for (const line of content.split("\n")) {
+    const ls = line.trimStart();
+    if (ls.startsWith("- [ ] ") || ls.startsWith("* [ ] ")) {
+      total++;
+    } else if (
+      ls.startsWith("- [x] ") ||
+      ls.startsWith("- [X] ") ||
+      ls.startsWith("* [x] ") ||
+      ls.startsWith("* [X] ")
+    ) {
+      done++;
+      total++;
+    }
+  }
+  return { done, total };
+}
+
+/**
+ * Sorts contiguous Markdown todo blocks so pending items stay at the top
+ * and completed `[x]` items sink cleanly to the bottom of each block.
+ */
+export function sortCompletedTodosToBottom(content: string): string {
+  const lines = content.split("\n");
+  const isPending = (l: string) => {
+    const ls = l.trimStart();
+    return ls.startsWith("- [ ] ") || ls.startsWith("* [ ] ");
+  };
+  const isDone = (l: string) => {
+    const ls = l.trimStart();
+    return (
+      ls.startsWith("- [x] ") ||
+      ls.startsWith("- [X] ") ||
+      ls.startsWith("* [x] ") ||
+      ls.startsWith("* [X] ")
+    );
+  };
+
+  const out: string[] = [];
+  let pendingBuf: string[] = [];
+  let doneBuf: string[] = [];
+
+  const flush = () => {
+    if (pendingBuf.length || doneBuf.length) {
+      out.push(...pendingBuf, ...doneBuf);
+      pendingBuf = [];
+      doneBuf = [];
+    }
+  };
+
+  for (const line of lines) {
+    if (isPending(line)) {
+      pendingBuf.push(line);
+    } else if (isDone(line)) {
+      doneBuf.push(line);
+    } else {
+      flush();
+      out.push(line);
+    }
+  }
+  flush();
+  return out.join("\n");
+}

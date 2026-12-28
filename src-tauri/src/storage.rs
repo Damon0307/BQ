@@ -53,6 +53,7 @@ impl StorageEngine {
                 click_through INTEGER NOT NULL DEFAULT 0,
                 edge_dock TEXT NOT NULL DEFAULT 'none',
                 opacity REAL NOT NULL DEFAULT 0.98,
+                font_size INTEGER NOT NULL DEFAULT 14,
                 bounds_json TEXT NOT NULL,
                 archived INTEGER NOT NULL DEFAULT 0,
                 deleted INTEGER NOT NULL DEFAULT 0,
@@ -114,6 +115,12 @@ impl StorageEngine {
             ",
         )
         .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))?;
+
+        // Backward-compatible migration for v0.1.0 databases
+        let _ = conn.execute(
+            "ALTER TABLE notes_meta ADD COLUMN font_size INTEGER NOT NULL DEFAULT 14",
+            [],
+        );
 
         let mut engine = Self {
             paths,
@@ -217,7 +224,7 @@ impl StorageEngine {
                 title: "水墨清笺 · 欢迎使用 BQ".into(),
                 content: "> 纸短情长，随手记取灵感与要事。\n\n- [ ] 体验 **水墨丹青** 的「素笺 / 松烟」与远山疏竹水印\n- [ ] 尝试双击标题栏「卷帘折叠」与 `Ctrl + 滚轮` 调透明度\n- [ ] 点击右上角 **朱砂「钉」印** 置顶便签，或开启「鼠标穿透」当桌面贴纸\n- [x] 所有数据已保存在同级 `./data/` 目录，U 盘拷走即带走".into(),
                 skin: SkinId::InkWash,
-                paper_color: "yellow".into(),
+                paper_color: "celadon".into(),
                 ink_variant: "xuan".into(),
                 ink_watermark: "mountain".into(),
                 tags: vec!["欢迎".into(), "水墨".into()],
@@ -228,6 +235,7 @@ impl StorageEngine {
                 click_through: false,
                 edge_dock: "none".into(),
                 opacity: 0.97,
+                font_size: 14,
                 bounds: NoteBounds {
                     x: 120.0,
                     y: 90.0,
@@ -242,10 +250,10 @@ impl StorageEngine {
             },
             Note {
                 id: Uuid::new_v4().to_string(),
-                title: "今日待办清单".into(),
-                content: "所有便签里的 `- [ ]` 任务会自动汇总到管理中心的「待办汇总」面板：\n\n- [ ] 整理本周工作重点\n- [ ] 回复重要邮件并确认日程\n- [ ] 试试便签顶部的 **番茄钟** 开启 25 分钟专注\n- [x] 勾选任务可直接双向同步回本地 `.md` 文件".into(),
+                title: "青瓦炊烟 · 今日待办".into(),
+                content: "> 远山淡影，炊烟袅袅，把今天要做的事清清爽爽理一遍。\n\n- [ ] 整理本周工作重点\n- [ ] 试试顶部工具条调节 **字号 A-/A+** 或添加 `#标签`\n- [ ] 点击底栏按钮一键将「已完成待办沉底」\n- [x] 勾选任务可直接双向同步回本地 `.md` 文件".into(),
                 skin: SkinId::ClassicPaper,
-                paper_color: "yellow".into(),
+                paper_color: "celadon".into(),
                 ink_variant: "xuan".into(),
                 ink_watermark: "none".into(),
                 tags: vec!["待办".into(), "工作".into()],
@@ -256,6 +264,7 @@ impl StorageEngine {
                 click_through: false,
                 edge_dock: "none".into(),
                 opacity: 0.98,
+                font_size: 14,
                 bounds: NoteBounds {
                     x: 510.0,
                     y: 110.0,
@@ -271,7 +280,7 @@ impl StorageEngine {
             Note {
                 id: Uuid::new_v4().to_string(),
                 title: "快捷键与效率速查".into(),
-                content: "```text\nAlt+Shift+N  新建桌面便签\nAlt+Shift+F  全局秒搜 / 管理中心\nAlt+Shift+A  轻量截图并贴图到桌面\nAlt+Shift+V  剪贴板历史 → 一键转便签\nAlt+Shift+Q  老板键（瞬间隐藏/恢复全部）\nAlt+Shift+T  解除所有便签鼠标穿透\n```\n\n- [ ] 可在设置中随时自定义快捷键或开启单签密码锁".into(),
+                content: "```text\nAlt+Shift+N  新建桌面便签\nAlt+Shift+F  全局秒搜 / 管理中心\nAlt+Shift+A  轻量截图并贴图到桌面\nAlt+Shift+V  剪贴板历史 → 一键转便签\nAlt+Shift+Q  老板键（瞬间隐藏/恢复全部）\nAlt+Shift+T  解除所有便签鼠标穿透\n```\n\n- [ ] 可在设置中随时自定义快捷键并即时生效".into(),
                 skin: SkinId::MidnightDark,
                 paper_color: "ivory".into(),
                 ink_variant: "songyan".into(),
@@ -284,6 +293,7 @@ impl StorageEngine {
                 click_through: false,
                 edge_dock: "none".into(),
                 opacity: 0.96,
+                font_size: 14,
                 bounds: NoteBounds {
                     x: 870.0,
                     y: 130.0,
@@ -325,6 +335,7 @@ impl StorageEngine {
             click_through: false,
             edge_dock: "none".into(),
             opacity: 0.98,
+            font_size: 14,
             bounds: NoteBounds {
                 x: 160.0 + offset,
                 y: 110.0 + offset,
@@ -342,9 +353,9 @@ impl StorageEngine {
 
     pub fn list_notes(&self, include_deleted: bool) -> Result<Vec<Note>, String> {
         let sql = if include_deleted {
-            "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta ORDER BY pinned DESC, updated_at DESC"
+            "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta ORDER BY pinned DESC, updated_at DESC"
         } else {
-            "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE deleted = 0 ORDER BY pinned DESC, updated_at DESC"
+            "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE deleted = 0 ORDER BY pinned DESC, updated_at DESC"
         };
 
         let mut stmt = self
@@ -366,7 +377,7 @@ impl StorageEngine {
         let note = self
             .conn
             .query_row(
-                "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE id = ?1",
+                "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE id = ?1",
                 params![id],
                 |row| self.row_to_note(row),
             )
@@ -425,6 +436,9 @@ impl StorageEngine {
         }
         if let Some(opacity) = payload.opacity {
             note.opacity = opacity.clamp(0.25, 1.0);
+        }
+        if let Some(font_size) = payload.font_size {
+            note.font_size = font_size.clamp(12, 24);
         }
         if let Some(bounds) = payload.bounds {
             note.bounds = bounds;
@@ -623,6 +637,7 @@ impl StorageEngine {
             click_through: None,
             edge_dock: None,
             opacity: None,
+            font_size: None,
             bounds: None,
             archived: None,
         })
@@ -681,6 +696,7 @@ impl StorageEngine {
             click_through: None,
             edge_dock: None,
             opacity: None,
+            font_size: None,
             bounds: None,
             archived: None,
         })
@@ -1062,7 +1078,7 @@ impl StorageEngine {
     fn get_raw_note(&self, id: &str) -> Result<Option<Note>, String> {
         self.conn
             .query_row(
-                "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE id = ?1",
+                "SELECT id, title, content, skin, paper_color, ink_variant, ink_watermark, tags_json, pinned, locked, collapsed, click_through, edge_dock, opacity, font_size, bounds_json, archived, deleted, file_path, created_at, updated_at FROM notes_meta WHERE id = ?1",
                 params![id],
                 |row| self.row_to_note(row),
             )
@@ -1073,7 +1089,8 @@ impl StorageEngine {
     fn row_to_note(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         let skin_str: String = row.get(3)?;
         let tags_json: String = row.get(7)?;
-        let bounds_json: String = row.get(14)?;
+        let font_size: i64 = row.get(14).unwrap_or(14);
+        let bounds_json: String = row.get(15)?;
         let locked = row.get::<_, i64>(9)? != 0;
         Ok(Note {
             id: row.get(0)?,
@@ -1091,12 +1108,13 @@ impl StorageEngine {
             click_through: row.get::<_, i64>(11)? != 0,
             edge_dock: row.get(12)?,
             opacity: row.get(13)?,
+            font_size: (font_size.clamp(12, 24)) as u16,
             bounds: serde_json::from_str(&bounds_json).unwrap_or_default(),
-            archived: row.get::<_, i64>(15)? != 0,
-            deleted: row.get::<_, i64>(16)? != 0,
-            file_path: row.get(17)?,
-            created_at: row.get(18)?,
-            updated_at: row.get(19)?,
+            archived: row.get::<_, i64>(16)? != 0,
+            deleted: row.get::<_, i64>(17)? != 0,
+            file_path: row.get(18)?,
+            created_at: row.get(19)?,
+            updated_at: row.get(20)?,
         })
     }
 
@@ -1171,9 +1189,9 @@ impl StorageEngine {
                 "INSERT INTO notes_meta (
                     id, title, content, skin, paper_color, ink_variant, ink_watermark,
                     tags_json, pinned, locked, collapsed, click_through, edge_dock,
-                    opacity, bounds_json, archived, deleted, file_path, content_hash,
+                    opacity, font_size, bounds_json, archived, deleted, file_path, content_hash,
                     created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
                  ON CONFLICT(id) DO UPDATE SET
                     title = excluded.title,
                     content = excluded.content,
@@ -1188,6 +1206,7 @@ impl StorageEngine {
                     click_through = excluded.click_through,
                     edge_dock = excluded.edge_dock,
                     opacity = excluded.opacity,
+                    font_size = excluded.font_size,
                     bounds_json = excluded.bounds_json,
                     archived = excluded.archived,
                     deleted = excluded.deleted,
@@ -1209,6 +1228,7 @@ impl StorageEngine {
                     if note.click_through { 1 } else { 0 },
                     &note.edge_dock,
                     note.opacity,
+                    note.font_size.clamp(12, 24) as i64,
                     &bounds_json,
                     if note.archived { 1 } else { 0 },
                     if note.deleted { 1 } else { 0 },

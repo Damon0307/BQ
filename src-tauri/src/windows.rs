@@ -235,6 +235,7 @@ pub fn unlock_all_click_through(app: &AppHandle, state: &AppState) -> Result<usi
                         click_through: Some(false),
                         edge_dock: None,
                         opacity: None,
+                        font_size: None,
                         bounds: None,
                         archived: None,
                     });

@@ -471,7 +471,7 @@ pub fn pin_image_to_note(
     Ok(note)
 }
 
-// ---- Config ----
+// ---- Config & Portable Explorer ----
 #[tauri::command]
 pub fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
     let guard = state.storage.lock().map_err(|e| e.to_string())?;
@@ -489,6 +489,28 @@ pub fn save_config(
         let guard = state.storage.lock().map_err(|e| e.to_string())?;
         guard.save_config(&config)?
     };
+    crate::reload_shortcuts(&app, &state);
     let _ = app.emit("bq://config-changed", &saved);
     Ok(saved)
+}
+
+#[tauri::command]
+pub fn open_portable_dir(state: State<'_, AppState>) -> Result<String, String> {
+    let dir = {
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.paths.data_dir.clone()
+    };
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(&dir).spawn();
+    }
+    Ok(dir.to_string_lossy().to_string())
 }
