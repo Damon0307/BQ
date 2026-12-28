@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { api, isTauriRuntime } from "../lib/api";
+import { SerialTaskQueue } from "../lib/asyncQueue";
 import { renderNoteCardPngDataUrl } from "../lib/exportCard";
 import { getTodoStats, sortCompletedTodosToBottom } from "../lib/markdown";
 import { startWindowDragSafely } from "../lib/window";
@@ -97,8 +98,13 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const opacityTimerRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
   const lastNoteIdRef = useRef(note.id);
+  const noteIdRef = useRef(note.id);
   const lastUnlockedRef = useRef(note.is_unlocked);
   const latestDraftRef = useRef({ title: note.title, content: note.content });
+  // Serialize all note updates for this window so concurrent IPC requests cannot write
+  // an older draft after a newer one (spawn_blocking pool may otherwise reorder execution).
+  const [saveQueue] = useState(() => new SerialTaskQueue());
+  noteIdRef.current = note.id;
 
   const isCeladon = note.skin === "classic-paper";
   const isTibetSnow = note.skin === "tibet-snow";
@@ -108,24 +114,47 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const hasActiveOverlay =
     showSkinPicker || showReminder || showRevisions || lockModal !== null || showTagInput;
 
-  const commitUpdate = async (patch: Omit<NoteUpdatePayload, "id">) => {
-    try {
-      const updated = await api.updateNote({ id: note.id, ...patch });
+  const enqueueUpdate = (
+    targetNoteId: string,
+    patch: Omit<NoteUpdatePayload, "id">,
+    notify: (updated: Note) => void
+  ): Promise<void> =>
+    saveQueue.enqueue(async () => {
+      try {
+        const updated = await api.updateNote({ id: targetNoteId, ...patch });
+        notify(updated);
+      } catch (err) {
+        console.error("Failed to update note:", err);
+      }
+    });
+
+  const commitUpdate = (patch: Omit<NoteUpdatePayload, "id">): Promise<void> => {
+    const targetId = noteIdRef.current;
+    const draftSnapshot = { ...latestDraftRef.current };
+    const touchesDraft = patch.title !== undefined || patch.content !== undefined;
+    return enqueueUpdate(targetId, patch, (updated) => {
+      // Skip stale callbacks if the user has typed newer text or switched notes meanwhile.
+      if (noteIdRef.current !== targetId) return;
+      if (
+        touchesDraft &&
+        (latestDraftRef.current.title !== draftSnapshot.title ||
+          latestDraftRef.current.content !== draftSnapshot.content)
+      ) {
+        return;
+      }
       onUpdated(updated);
-    } catch (err) {
-      console.error("Failed to update note:", err);
-    }
+    });
   };
 
-  const flushPendingSave = () => {
+  const flushPendingSave = (): Promise<void> => {
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    if (!dirtyRef.current) return;
-    const draft = latestDraftRef.current;
+    if (!dirtyRef.current) return saveQueue.onIdle();
     dirtyRef.current = false;
-    void commitUpdate({ title: draft.title, content: draft.content });
+    const draft = { ...latestDraftRef.current };
+    return commitUpdate({ title: draft.title, content: draft.content });
   };
 
   useEffect(() => {
@@ -136,29 +165,33 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     if (!opacityTimerRef.current) setSliderOpacity(Math.round(note.opacity * 100));
   }, [note.id, note.opacity]);
 
-  // Sync external updates without clobbering active typing or cursor position
+  // Flush pending edits on window blur / unmount / note switch. Declared BEFORE the prop-sync
+  // effect so cleanup captures and saves the outgoing note's draft before refs reset.
   useEffect(() => {
-    const idChanged = lastNoteIdRef.current !== note.id;
-    const lockChanged = lastUnlockedRef.current !== note.is_unlocked;
-    if (idChanged || lockChanged || !dirtyRef.current) {
-      lastNoteIdRef.current = note.id;
-      lastUnlockedRef.current = note.is_unlocked;
-      dirtyRef.current = false;
-      latestDraftRef.current = { title: note.title, content: note.content };
-      setTitle(note.title);
-      setContent(note.content);
-    }
-  }, [note.id, note.title, note.content, note.is_unlocked]);
-
-  // Flush pending edits on window blur and clean up timers on unmount
-  useEffect(() => {
-    const onBlur = () => flushPendingSave();
+    const targetNoteId = note.id;
+    const onBlur = () => {
+      void flushPendingSave();
+    };
+    const onBeforeUnload = () => {
+      void flushPendingSave();
+    };
     window.addEventListener("blur", onBlur);
+    window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("beforeunload", onBeforeUnload);
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
+      }
+      if (dirtyRef.current) {
+        dirtyRef.current = false;
+        const draft = { ...latestDraftRef.current };
+        void enqueueUpdate(
+          targetNoteId,
+          { title: draft.title, content: draft.content },
+          () => {}
+        );
       }
       if (dockTimerRef.current) {
         window.clearTimeout(dockTimerRef.current);
@@ -173,7 +206,39 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         opacityTimerRef.current = null;
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note.id]);
+
+  // Sync external updates without clobbering active typing or cursor position
+  useEffect(() => {
+    const idChanged = lastNoteIdRef.current !== note.id;
+    const lockChanged = lastUnlockedRef.current !== note.is_unlocked;
+    lastNoteIdRef.current = note.id;
+    lastUnlockedRef.current = note.is_unlocked;
+
+    if (idChanged) {
+      dirtyRef.current = false;
+      latestDraftRef.current = { title: note.title, content: note.content };
+      setTitle(note.title);
+      setContent(note.content);
+      return;
+    }
+    if (lockChanged) {
+      // Auto-relock emits an empty content payload; never wipe unsaved local typing with it.
+      // Keeping local draft lets the user save it once they unlock the note again.
+      if (!dirtyRef.current && saveQueue.pendingCount === 0) {
+        latestDraftRef.current = { title: note.title, content: note.content };
+        setTitle(note.title);
+        setContent(note.content);
+      }
+      return;
+    }
+    if (!dirtyRef.current && saveQueue.pendingCount === 0) {
+      latestDraftRef.current = { title: note.title, content: note.content };
+      setTitle(note.title);
+      setContent(note.content);
+    }
+  }, [note.id, note.title, note.content, note.is_unlocked]);
 
   // Close open popovers on Escape & allow Ctrl++ / Ctrl+- font size zoom
   useEffect(() => {
@@ -339,7 +404,11 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
   const handleClose = async () => {
     try {
-      flushPendingSave();
+      // Await the queued save so closing the window does not drop the last ~420ms of typing.
+      await Promise.race([
+        flushPendingSave(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+      ]);
     } catch {
       // never block closing on save failure
     }
@@ -351,11 +420,18 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   };
 
   const handleDelete = async () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     try {
       await api.softDeleteNote(note.id);
+      dirtyRef.current = false;
       onDeleted(note.id);
     } catch (err) {
       console.error("Failed to delete note:", err);
+      // Restore the pending draft schedule if deletion failed so edits are not lost.
+      if (dirtyRef.current) scheduleContentSave(latestDraftRef.current.title, latestDraftRef.current.content);
     }
   };
 
@@ -911,6 +987,12 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         <RevisionDrawer
           note={note}
           onRestored={(restored) => {
+            if (saveTimerRef.current) {
+              window.clearTimeout(saveTimerRef.current);
+              saveTimerRef.current = null;
+            }
+            dirtyRef.current = false;
+            latestDraftRef.current = { title: restored.title, content: restored.content };
             setTitle(restored.title);
             setContent(restored.content);
             onUpdated(restored);

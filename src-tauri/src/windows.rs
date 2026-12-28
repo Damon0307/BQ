@@ -32,6 +32,9 @@ pub struct AppState {
     pub clipboard_cfg: Arc<ClipboardRuntimeConfig>,
     pub http_client: reqwest::Client,
     pub market_runtime: Arc<Mutex<crate::market::MarketRuntimeState>>,
+    /// Serializes concurrent quote refreshes (background monitor vs manual click vs add-stock)
+    /// so price alerts cannot be evaluated twice from stale state and fire duplicate notifications.
+    pub market_refresh_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// Spawns a lightweight background worker that debounces window move/resize events

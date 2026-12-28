@@ -178,6 +178,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   onToggleMode,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // Always read latest content inside async callbacks (e.g. image paste finishing after typing).
+  const contentRef = useRef(content);
+  contentRef.current = content;
   const [wikiSuggest, setWikiSuggest] = useState<{
     query: string;
     startIdx: number;
@@ -300,11 +303,16 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           const dataUrl = String(reader.result || "");
           try {
             const relPath = await api.savePastedImage(dataUrl, ext);
+            // Use contentRef.current rather than the stale closure `content` so text typed
+            // while the image was being encoded/saved is never overwritten.
+            const latest = contentRef.current;
             const el = textareaRef.current;
-            const start = el?.selectionStart ?? content.length;
-            const end = el?.selectionEnd ?? content.length;
+            const rawStart = el?.selectionStart ?? latest.length;
+            const rawEnd = el?.selectionEnd ?? rawStart;
+            const start = Math.max(0, Math.min(rawStart, latest.length));
+            const end = Math.max(start, Math.min(rawEnd, latest.length));
             const snippet = `\n![](${relPath})\n`;
-            const next = content.slice(0, start) + snippet + content.slice(end);
+            const next = latest.slice(0, start) + snippet + latest.slice(end);
             onChange(next);
           } catch (err) {
             console.error("Failed to save pasted image:", err);

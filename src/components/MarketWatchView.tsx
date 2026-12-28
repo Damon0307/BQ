@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, errorMessage } from "../lib/api";
 import {
   MarketColorScheme,
   MarketConfig,
@@ -32,7 +32,7 @@ interface MarketWatchViewProps {
   snapshot: MarketSnapshot | null;
   isDarkTheme?: boolean;
   onSnapshotChange: (snap: MarketSnapshot) => void;
-  onUpdateMarketConfig: (next: MarketConfig) => Promise<void>;
+  onUpdateMarketConfig: (patch: Partial<MarketConfig>) => Promise<void>;
   onCreatedNote?: (note: Note) => void;
   onToast: (msg: string) => void;
 }
@@ -185,16 +185,24 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
     };
   }, [showSuggest, showSourcePanel]);
 
-  // Debounced A-share search
+  // Debounced A-share search (discard stale responses so late slow queries never overwrite newer ones)
   useEffect(() => {
     if (!showSuggest) return;
+    let active = true;
     const timer = window.setTimeout(() => {
       void api
         .searchAShares(query)
-        .then(setSuggestions)
-        .catch(() => setSuggestions([]));
+        .then((list) => {
+          if (active) setSuggestions(list);
+        })
+        .catch(() => {
+          if (active) setSuggestions([]);
+        });
     }, 180);
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [query, showSuggest]);
 
   // Cold-start one-time fetch so opening after market close shows latest closing prices immediately
@@ -247,7 +255,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
         onToast(`刷新异常：${next.last_error}`);
       }
     } catch (err) {
-      onToast(err instanceof Error ? `刷新失败：${err.message}` : "刷新行情失败");
+      onToast(`刷新失败：${errorMessage(err, "网络异常")}`);
     } finally {
       setRefreshing(false);
     }
@@ -278,7 +286,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
       await reloadSnapshot();
       onToast(`已添加自选：${added.name} (${added.symbol.toUpperCase()})`);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "添加自选失败");
+      onToast(errorMessage(err, "添加自选失败"));
     } finally {
       setAdding(false);
     }
@@ -350,7 +358,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
       await reloadSnapshot();
       onToast(`已添加提醒：${stockName} ${formatConditionSummary(alertCond, val)}`);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "添加提醒失败");
+      onToast(errorMessage(err, "添加提醒失败"));
     } finally {
       setSavingAlert(false);
     }
@@ -601,7 +609,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                       key={m}
                       type="button"
                       onClick={() => {
-                        void onUpdateMarketConfig({ ...cfg, source_mode: m });
+                        void onUpdateMarketConfig({ source_mode: m });
                       }}
                       className="rounded-md border py-1 text-[11px] transition cursor-pointer"
                       style={{
@@ -668,7 +676,6 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
             value={cfg.refresh_interval_secs}
             onChange={(e) => {
               void onUpdateMarketConfig({
-                ...cfg,
                 refresh_interval_secs: Number(e.target.value),
               });
             }}
@@ -700,7 +707,6 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
               checked={cfg.trading_hours_only}
               onChange={(e) => {
                 void onUpdateMarketConfig({
-                  ...cfg,
                   trading_hours_only: e.target.checked,
                 });
               }}
@@ -725,7 +731,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                   key={s.id}
                   type="button"
                   onClick={() => {
-                    void onUpdateMarketConfig({ ...cfg, color_scheme: s.id });
+                    void onUpdateMarketConfig({ color_scheme: s.id });
                   }}
                   className="px-2 py-1.5 text-[11px] transition cursor-pointer"
                   style={{

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { SerialTaskQueue } from "../asyncQueue";
+import { errorMessage } from "../api";
 import { computeLineDiff } from "../diff";
 import {
   getTodoStats,
@@ -181,5 +183,58 @@ describe("calendar timeline helpers", () => {
     expect(cells.length % 7).toBe(0);
     expect(cells.find((c) => c.dateKey === "2026-12-28")?.isToday).toBe(true);
     expect(cells.filter((c) => c.inCurrentMonth).length).toBe(31);
+  });
+});
+
+describe("stability hardening helpers", () => {
+  it("SerialTaskQueue preserves FIFO write order even when the first task is slower", async () => {
+    const q = new SerialTaskQueue();
+    const persisted: string[] = [];
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    // Simulate an older slow save (80ms) followed immediately by a newer fast save (1ms).
+    // Without serialization the newer save would finish first and be overwritten by the old one.
+    const p1 = q.enqueue(async () => {
+      await sleep(80);
+      persisted.push("old-draft");
+      return "r1";
+    });
+    const p2 = q.enqueue(async () => {
+      await sleep(1);
+      persisted.push("new-draft");
+      return "r2";
+    });
+
+    expect(q.pendingCount).toBe(2);
+    expect(await p1).toBe("r1");
+    expect(await p2).toBe("r2");
+    await q.onIdle();
+    expect(persisted).toEqual(["old-draft", "new-draft"]);
+    expect(q.pendingCount).toBe(0);
+  });
+
+  it("SerialTaskQueue keeps running subsequent tasks after a rejection", async () => {
+    const q = new SerialTaskQueue();
+    const results: string[] = [];
+    const bad = q.enqueue(async () => {
+      throw new Error("boom");
+    });
+    const good = q.enqueue(async () => {
+      results.push("after-error");
+    });
+    await expect(bad).rejects.toThrow("boom");
+    await good;
+    expect(results).toEqual(["after-error"]);
+    expect(q.pendingCount).toBe(0);
+  });
+
+  it("errorMessage extracts Tauri string rejections and Error messages correctly", () => {
+    expect(errorMessage("便签已锁定，请先输入密码解锁后再编辑", "更新失败")).toBe(
+      "便签已锁定，请先输入密码解锁后再编辑"
+    );
+    expect(errorMessage(new Error("network down"), "刷新失败")).toBe("network down");
+    expect(errorMessage({ message: "object msg" }, "fallback")).toBe("object msg");
+    expect(errorMessage(undefined, "fallback")).toBe("fallback");
+    expect(errorMessage("   ", "fallback")).toBe("fallback");
   });
 });

@@ -402,7 +402,7 @@ pub async fn read_asset_data_url(app: AppHandle, asset_ref: String) -> Result<St
         let path = {
             let state = app.state::<AppState>();
             let guard = state.storage.lock().map_err(|e| e.to_string())?;
-            guard.resolve_asset_abs_path(&asset_ref)
+            guard.resolve_asset_abs_path(&asset_ref)?
         };
         let bytes = std::fs::read(&path).map_err(|e| format!("读取附件失败: {e}"))?;
         let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("png") {
@@ -645,21 +645,40 @@ pub async fn get_config(app: AppHandle) -> Result<AppConfig, String> {
 pub async fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, String> {
     run_blocking(move || {
         let state = app.state::<AppState>();
-        let (prev, saved) = {
+        let prev = {
             let guard = state.storage.lock().map_err(|e| e.to_string())?;
-            let prev_cfg = guard.load_config();
-            let saved_cfg = guard.save_config(&config)?;
-            (prev_cfg, saved_cfg)
+            guard.load_config()
         };
+
+        // Validate new shortcuts BEFORE persisting config.json: if registration fails (e.g. taken
+        // by another app or two fields bound to the same combo), roll back to previous shortcuts
+        // and reject the config write so broken hotkeys never get stuck on disk.
+        if config.shortcuts != prev.shortcuts {
+            if let Err(err) = crate::apply_shortcut_config(&app, &config.shortcuts) {
+                let _ = crate::apply_shortcut_config(&app, &prev.shortcuts);
+                return Err(err);
+            }
+        }
+
+        let saved = match {
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.save_config(&config)
+        } {
+            Ok(s) => s,
+            Err(err) => {
+                if config.shortcuts != prev.shortcuts {
+                    let _ = crate::apply_shortcut_config(&app, &prev.shortcuts);
+                }
+                return Err(err);
+            }
+        };
+
         if saved.auto_start != prev.auto_start {
             let _ = set_windows_autostart(saved.auto_start);
         }
         state
             .clipboard_cfg
             .update(saved.clipboard_monitor_enabled, saved.clipboard_max_items);
-        if saved.shortcuts != prev.shortcuts {
-            crate::reload_shortcuts(&app, &state);
-        }
         let _ = app.emit("bq://config-changed", &saved);
         Ok(saved)
     })

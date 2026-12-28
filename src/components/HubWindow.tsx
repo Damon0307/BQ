@@ -31,7 +31,8 @@ import {
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { api, isTauriRuntime } from "../lib/api";
+import { api, errorMessage, isTauriRuntime } from "../lib/api";
+import { SerialTaskQueue } from "../lib/asyncQueue";
 import { getLunarInfo } from "../lib/lunar";
 import { getBuiltInTemplates, NoteTemplate } from "../lib/templates";
 import { startWindowDragSafely } from "../lib/window";
@@ -147,6 +148,9 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const [sealDraft, setSealDraft] = useState("钉");
   const [toast, setToast] = useState<string>("");
 
+  const configRef = useRef<AppConfig | null>(null);
+  const [configSaveQueue] = useState(() => new SerialTaskQueue());
+  const refreshSeqRef = useRef(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
@@ -203,6 +207,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   }, [showTemplates]);
 
   const refreshAll = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     try {
       const [allWithDeleted, todoList, clipList, remList, backupList, cfg, marketSnap] =
         await Promise.all([
@@ -214,12 +219,15 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           api.getConfig(),
           api.getMarketSnapshot(),
         ]);
+      // Ignore stale full-refresh responses that finish after a newer refresh has started.
+      if (seq !== refreshSeqRef.current) return;
       setNotes(allWithDeleted.filter((n) => !n.deleted));
       setTrashNotes(allWithDeleted.filter((n) => n.deleted));
       setTodos(todoList);
       setClipboard(clipList);
       setReminders(remList);
       setBackups(backupList);
+      configRef.current = cfg;
       setConfig(cfg);
       setMarketSnapshot(marketSnap);
     } catch (err) {
@@ -297,13 +305,19 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       setSearchResults(null);
       return;
     }
+    let active = true;
     const timer = window.setTimeout(() => {
       void api
         .searchNotes(query)
-        .then(setSearchResults)
+        .then((list) => {
+          if (active) setSearchResults(list);
+        })
         .catch(() => {});
     }, 120);
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [query]);
 
   const activeWorkspace = config?.active_workspace || "全部";
@@ -412,9 +426,11 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       setAddingWs(false);
       return;
     }
-    if (!config.workspaces.includes(clean)) {
-      await handleUpdateConfig({ workspaces: [...config.workspaces, clean] });
-    }
+    await handleUpdateConfig((prev) => ({
+      workspaces: prev.workspaces.includes(clean)
+        ? prev.workspaces
+        : [...prev.workspaces, clean],
+    }));
     setWsDraft("");
     setAddingWs(false);
   };
@@ -470,18 +486,28 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     }
   };
 
-  const handleUpdateConfig = async (patch: Partial<AppConfig>) => {
-    if (!config) return;
-    try {
-      const saved = await api.saveConfig({ ...config, ...patch });
-      setConfig(saved);
-      if (saved.ui_scale) {
-        document.documentElement.dataset.uiScale = saved.ui_scale;
+  // Serialize config writes and merge each patch against the LATEST persisted configRef so
+  // rapid consecutive edits (e.g. changing two toggles quickly) never overwrite each other
+  // with stale closure snapshots.
+  const handleUpdateConfig = (
+    patch: Partial<AppConfig> | ((prev: AppConfig) => Partial<AppConfig>)
+  ): Promise<void> => {
+    return configSaveQueue.enqueue(async () => {
+      const cur = configRef.current;
+      if (!cur) return;
+      const partial = typeof patch === "function" ? patch(cur) : patch;
+      try {
+        const saved = await api.saveConfig({ ...cur, ...partial });
+        configRef.current = saved;
+        setConfig(saved);
+        if (saved.ui_scale) {
+          document.documentElement.dataset.uiScale = saved.ui_scale;
+        }
+        showToast("设置已保存并立即生效");
+      } catch (err) {
+        showToast(errorMessage(err, "保存设置失败"));
       }
-      showToast("设置已保存并立即生效");
-    } catch {
-      showToast("保存设置失败");
-    }
+    });
   };
 
   const handleApplyFontSizeToAll = async (size: number) => {
@@ -498,15 +524,22 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     }
   };
 
-  const handleUpdateMarketConfig = async (nextMarket: MarketConfig) => {
-    if (!config) return;
+  const handleUpdateMarketConfig = async (patch: Partial<MarketConfig>) => {
+    if (!configRef.current) return;
+    await handleUpdateConfig((prev) => ({
+      market: {
+        source_mode: prev.market?.source_mode ?? "auto",
+        refresh_interval_secs: prev.market?.refresh_interval_secs ?? 10,
+        trading_hours_only: prev.market?.trading_hours_only ?? true,
+        color_scheme: prev.market?.color_scheme ?? "soft-cn",
+        ...patch,
+      },
+    }));
     try {
-      const saved = await api.saveConfig({ ...config, market: nextMarket });
-      setConfig(saved);
       const snap = await api.getMarketSnapshot();
       setMarketSnapshot(snap);
     } catch {
-      showToast("保存盯盘设置失败");
+      showToast("刷新盯盘数据失败");
     }
   };
 
@@ -1339,17 +1372,17 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   inkVariant={config.default_ink_variant}
                   inkWatermark={config.default_ink_watermark}
                   onChange={(patch) => {
-                    void handleUpdateConfig({
-                      default_skin: patch.skin ?? config.default_skin,
+                    void handleUpdateConfig((prev) => ({
+                      default_skin: patch.skin ?? prev.default_skin,
                       default_paper_color:
-                        patch.paper_color ?? config.default_paper_color,
+                        patch.paper_color ?? prev.default_paper_color,
                       default_celadon_watermark:
-                        patch.celadon_watermark ?? config.default_celadon_watermark,
+                        patch.celadon_watermark ?? prev.default_celadon_watermark,
                       default_ink_variant:
-                        patch.ink_variant ?? config.default_ink_variant,
+                        patch.ink_variant ?? prev.default_ink_variant,
                       default_ink_watermark:
-                        patch.ink_watermark ?? config.default_ink_watermark,
-                    });
+                        patch.ink_watermark ?? prev.default_ink_watermark,
+                    }));
                   }}
                 />
 
@@ -1646,9 +1679,9 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                             const combo = formatRecordedShortcut(e);
                             if (combo) {
                               setRecordingKey(null);
-                              void handleUpdateConfig({
-                                shortcuts: { ...config.shortcuts, [key]: combo },
-                              });
+                              void handleUpdateConfig((prev) => ({
+                                shortcuts: { ...prev.shortcuts, [key]: combo },
+                              }));
                             }
                           }}
                           onBlur={() => isRecording && setRecordingKey(null)}

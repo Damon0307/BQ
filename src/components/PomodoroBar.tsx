@@ -41,6 +41,11 @@ export const PomodoroBar: React.FC<PomodoroBarProps> = ({ skin, onClose }) => {
             gain.connect(ctx.destination);
             osc.start();
             osc.stop(ctx.currentTime + 0.9);
+            // Release the AudioContext after playback so repeated Pomodoro runs don't exhaust
+            // Chromium's per-origin concurrent AudioContext quota (which silences later chimes).
+            window.setTimeout(() => {
+              void ctx.close().catch(() => {});
+            }, 1200);
           } catch {
             // ignore audio error
           }

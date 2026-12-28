@@ -787,6 +787,10 @@ pub fn build_market_snapshot(app: &AppHandle) -> Result<MarketSnapshot, String> 
 
 pub async fn refresh_market_now(app: &AppHandle) -> Result<MarketSnapshot, String> {
     let state = app.state::<AppState>();
+    // Serialize overlapping refreshes (background timer + manual click + add-stock auto-refresh).
+    // Once queued inside the critical section, alert checks read the latest last_triggered_at so a
+    // single price breach never triggers duplicate notifications or duplicate note entries.
+    let _refresh_permit = state.market_refresh_lock.lock().await;
     let (symbols, source_mode, client, runtime) = {
         let guard = state.storage.lock().map_err(|e| e.to_string())?;
         let syms: Vec<String> = guard

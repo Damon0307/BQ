@@ -147,24 +147,27 @@ pub fn set_windows_autostart(enabled: bool) -> Result<(), String> {
             return Err(format!("Unable to open Run registry key: {:?}", status));
         }
 
-        let result = if enabled {
-            let exe = std::env::current_exe()
-                .map_err(|e| e.to_string())?
-                .to_string_lossy()
-                .to_string();
-            let quoted = format!("\"{exe}\" --minimized\0");
-            let wide: Vec<u16> = quoted.encode_utf16().collect();
-            let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
-            let s = RegSetValueExW(hkey, PCWSTR(value_name.as_ptr()), 0, REG_SZ, Some(bytes));
-            if s.is_err() {
-                Err(format!("Failed to set autostart registry value: {:?}", s))
+        // Run in a closure so `?` early returns never skip RegCloseKey (avoiding HKEY handle leaks).
+        let result = (|| -> Result<(), String> {
+            if enabled {
+                let exe = std::env::current_exe()
+                    .map_err(|e| e.to_string())?
+                    .to_string_lossy()
+                    .to_string();
+                let quoted = format!("\"{exe}\" --minimized\0");
+                let wide: Vec<u16> = quoted.encode_utf16().collect();
+                let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
+                let s = RegSetValueExW(hkey, PCWSTR(value_name.as_ptr()), 0, REG_SZ, Some(bytes));
+                if s.is_err() {
+                    Err(format!("Failed to set autostart registry value: {:?}", s))
+                } else {
+                    Ok(())
+                }
             } else {
+                let _ = RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr()));
                 Ok(())
             }
-        } else {
-            let _ = RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr()));
-            Ok(())
-        };
+        })();
 
         let _ = RegCloseKey(hkey);
         result

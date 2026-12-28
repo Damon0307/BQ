@@ -28,6 +28,10 @@ impl PendingCapture {
             .decode()
             .map_err(|e| format!("截屏解码失败: {e}"))?;
 
+        if img.width() == 0 || img.height() == 0 {
+            return Err("截屏图像尺寸为空".into());
+        }
+
         let clamped_x = x.min(img.width().saturating_sub(1));
         let clamped_y = y.min(img.height().saturating_sub(1));
         let clamped_w = w.min(img.width().saturating_sub(clamped_x)).max(1);

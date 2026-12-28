@@ -147,7 +147,8 @@ export function renderNoteCardPngDataUrl(note: Note, sealChar = "钉"): string {
   const lineHeight = Math.round(bodySize * 1.8);
 
   const measureCanvas = document.createElement("canvas");
-  const mctx = measureCanvas.getContext("2d")!;
+  const mctx = measureCanvas.getContext("2d");
+  if (!mctx) throw new Error("当前环境不支持 Canvas 绘制");
   mctx.font = `${bodySize}px ${theme.fontBody}`;
 
   const rawLines = (note.locked && !note.is_unlocked
@@ -203,10 +204,18 @@ export function renderNoteCardPngDataUrl(note: Note, sealChar = "钉"): string {
   const bodyH = Math.max(160, layoutLines.length * lineHeight + 28);
   const height = headerH + bodyH + footerH;
 
+  // Chromium canvases hard-fail (toDataURL returns bare "data:,") above ~32767 physical pixels.
+  // Reject oversized exports with a clear error instead of saving a corrupt empty PNG file.
+  const maxLogicalHeight = Math.floor(30000 / scale);
+  if (height > maxLogicalHeight) {
+    throw new Error("便签内容过长，超出单张长图导出高度上限，请分段复制导出");
+  }
+
   const canvas = document.createElement("canvas");
   canvas.width = width * scale;
   canvas.height = height * scale;
-  const ctx = canvas.getContext("2d")!;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("当前环境不支持 Canvas 绘制");
   ctx.scale(scale, scale);
 
   // Outer card background
@@ -317,5 +326,9 @@ export function renderNoteCardPngDataUrl(note: Note, sealChar = "钉"): string {
       : "BQ 便携便签";
   ctx.fillText(rightMeta, width - padX, height - 32);
 
-  return canvas.toDataURL("image/png");
+  const dataUrl = canvas.toDataURL("image/png");
+  if (!dataUrl.startsWith("data:image/png;base64,") || dataUrl.length < 100) {
+    throw new Error("长图渲染结果为空，导出已中止");
+  }
+  return dataUrl;
 }

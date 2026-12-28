@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { ScreenCaptureResult } from "../types";
 
@@ -9,9 +9,10 @@ export const CaptureOverlay: React.FC = () => {
   const [capture, setCapture] = useState<ScreenCaptureResult | null>(null);
   const [start, setStart] = useState<{ x: number; y: number } | null>(null);
   const [current, setCurrent] = useState<{ x: number; y: number } | null>(null);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
-    void api.getPendingCapture().then(setCapture);
+    void api.getPendingCapture().then(setCapture).catch(() => {});
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         void api.cancelCapturePin();
@@ -32,11 +33,13 @@ export const CaptureOverlay: React.FC = () => {
       : null;
 
   const handleMouseUp = async () => {
-    if (!rect || rect.w < 12 || rect.h < 12 || !capture) {
+    if (submittingRef.current) return;
+    if (!rect || rect.w < 12 || rect.h < 12 || !capture || window.innerWidth <= 0 || window.innerHeight <= 0) {
       setStart(null);
       setCurrent(null);
       return;
     }
+    submittingRef.current = true;
     const scaleX = capture.width / window.innerWidth;
     const scaleY = capture.height / window.innerHeight;
     const dpr = window.devicePixelRatio || 1;
@@ -54,6 +57,8 @@ export const CaptureOverlay: React.FC = () => {
     } catch (err) {
       console.error("Failed to finish capture pin:", err);
       void api.cancelCapturePin().catch(() => {});
+    } finally {
+      submittingRef.current = false;
     }
   };
 

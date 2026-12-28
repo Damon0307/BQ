@@ -1,7 +1,7 @@
 use crate::crypto::{decrypt_content, encrypt_content, is_encrypted_block};
 use crate::markdown::{
-    content_hash, extract_todos, parse_note_markdown, safe_note_filename, serialize_note_markdown,
-    toggle_todo_line,
+    content_hash, extract_todos, has_broken_frontmatter, parse_note_markdown, safe_note_filename,
+    serialize_note_markdown, toggle_todo_line,
 };
 use crate::models::{
     AppConfig, BackupInfo, ClipboardItem, Note, NoteBounds, NoteRevision, NoteUpdatePayload,
@@ -258,7 +258,15 @@ impl StorageEngine {
             let raw = fs::read_to_string(&self.paths.config_path).unwrap_or_default();
             let was_legacy_ink = raw.contains("\"default_skin\": \"ink-wash\"")
                 || raw.contains("\"default_skin\":\"ink-wash\"");
-            let mut parsed = serde_json::from_str::<AppConfig>(&raw).unwrap_or_default();
+            let mut parsed = match serde_json::from_str::<AppConfig>(&raw) {
+                Ok(p) => p,
+                Err(_) => {
+                    // Preserve the unreadable config file for manual recovery before falling back.
+                    let corrupt_bak = self.paths.config_path.with_extension("json.corrupt.bak");
+                    let _ = fs::copy(&self.paths.config_path, &corrupt_bak);
+                    AppConfig::default()
+                }
+            };
             // Seamlessly migrate legacy v0.1–v0.3.0 ink-wash default to 青瓦炊烟
             if was_legacy_ink {
                 parsed.default_skin = SkinId::ClassicPaper;
@@ -278,8 +286,7 @@ impl StorageEngine {
     pub fn save_config(&self, cfg: &AppConfig) -> Result<AppConfig, String> {
         let json =
             serde_json::to_string_pretty(cfg).map_err(|e| format!("Config serialize error: {e}"))?;
-        fs::write(&self.paths.config_path, json)
-            .map_err(|e| format!("Failed to write config.json: {e}"))?;
+        Self::atomic_write_text(&self.paths.config_path, &json)?;
         Ok(self.load_config())
     }
 
@@ -324,9 +331,62 @@ impl StorageEngine {
                     continue;
                 }
 
-                let note = parse_note_markdown(&raw, &path_str, is_deleted);
-                self.upsert_note_in_db(&note, &hash)?;
-                self.known_hashes.insert(path_str, hash);
+                if has_broken_frontmatter(&raw) {
+                    // Do not overwrite intact DB data or pollute content with raw frontmatter text
+                    // while an external editor left a half-written or invalid YAML block.
+                    continue;
+                }
+                let mut note = parse_note_markdown(&raw, &path_str, is_deleted);
+                let mut need_writeback = false;
+
+                // 1) A given file_path always maps to the same note id in SQLite (prevents duplicate
+                //    rows for the same file when frontmatter id was edited or fallback used a new UUID).
+                let existing_for_path: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT id FROM notes_meta WHERE file_path = ?1 LIMIT 1",
+                        params![&path_str],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .unwrap_or(None);
+                if let Some(bound_id) = existing_for_path {
+                    if note.id != bound_id {
+                        note.id = bound_id;
+                        need_writeback = true;
+                    }
+                }
+
+                // 2) A copied .md file with a frontmatter id that already belongs to a DIFFERENT path
+                //    gets a fresh UUID written back to its own frontmatter, so the two files never
+                //    overwrite each other's SQLite row and file_path.
+                let id_owner_path: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT file_path FROM notes_meta WHERE id = ?1",
+                        params![&note.id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .unwrap_or(None);
+                if let Some(owner_path) = id_owner_path {
+                    if owner_path != path_str {
+                        note.id = Uuid::new_v4().to_string();
+                        need_writeback = true;
+                    }
+                }
+
+                let final_hash = if need_writeback {
+                    note.updated_at = Utc::now().to_rfc3339();
+                    let rewritten = serialize_note_markdown(&note)?;
+                    Self::atomic_write_text(&path, &rewritten)?;
+                    content_hash(&rewritten)
+                } else {
+                    hash
+                };
+
+                self.upsert_note_in_db(&note, &final_hash)?;
+                self.known_hashes.insert(path_str, final_hash);
                 synced += 1;
             }
         }
@@ -580,13 +640,18 @@ impl StorageEngine {
             note.edge_dock = edge_dock;
         }
         if let Some(opacity) = payload.opacity {
-            note.opacity = opacity.clamp(0.25, 1.0);
+            // NaN in SQLite REAL becomes NULL and breaks future row decoding (note disappears from lists).
+            if opacity.is_finite() {
+                note.opacity = opacity.clamp(0.25, 1.0);
+            }
         }
         if let Some(font_size) = payload.font_size {
             note.font_size = font_size.clamp(12, 28);
         }
         if let Some(bounds) = payload.bounds {
-            note.bounds = bounds;
+            if bounds.x.is_finite() && bounds.y.is_finite() && bounds.w.is_finite() && bounds.h.is_finite() {
+                note.bounds = bounds;
+            }
         }
         if let Some(archived) = payload.archived {
             note.archived = archived;
@@ -672,28 +737,33 @@ impl StorageEngine {
     }
 
     pub fn permanent_delete_note(&mut self, id: &str) -> Result<(), String> {
+        // Remove the disk file FIRST: if it is locked by another app and cannot be deleted, abort so
+        // the .md file is not orphaned on disk and resurrected later by the filesystem watcher.
         if let Some(note) = self.get_raw_note(id)? {
             let path = PathBuf::from(&note.file_path);
             if path.exists() {
-                let _ = fs::remove_file(path);
+                fs::remove_file(&path)
+                    .map_err(|e| format!("删除笔记文件失败（可能被其他程序占用）: {e}"))?;
             }
+            self.known_hashes.remove(&note.file_path);
         }
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| format!("开启删除事务失败: {e}"))?;
+        tx.execute("DELETE FROM notes_meta WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM notes_fts WHERE note_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM todos_index WHERE note_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM note_revisions WHERE note_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM reminders WHERE note_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| format!("提交删除事务失败: {e}"))?;
         self.unlocked_passwords.remove(id);
-        self.conn
-            .execute("DELETE FROM notes_meta WHERE id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
-        self.conn
-            .execute("DELETE FROM notes_fts WHERE note_id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
-        self.conn
-            .execute("DELETE FROM todos_index WHERE note_id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
-        self.conn
-            .execute("DELETE FROM note_revisions WHERE note_id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
-        self.conn
-            .execute("DELETE FROM reminders WHERE note_id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
+        self.unlocked_at.remove(id);
         Ok(())
     }
 
@@ -956,15 +1026,19 @@ impl StorageEngine {
     ) -> Result<(), String> {
         let bounds_json = serde_json::to_string(&bounds).map_err(|e| e.to_string())?;
         if let Some(edge) = edge_dock {
-            let _ = self.conn.execute(
-                "UPDATE notes_meta SET bounds_json = ?1, edge_dock = ?2 WHERE id = ?3",
-                params![&bounds_json, edge, note_id],
-            );
+            self.conn
+                .execute(
+                    "UPDATE notes_meta SET bounds_json = ?1, edge_dock = ?2 WHERE id = ?3",
+                    params![&bounds_json, edge, note_id],
+                )
+                .map_err(|e| format!("保存窗口位置失败: {e}"))?;
         } else {
-            let _ = self.conn.execute(
-                "UPDATE notes_meta SET bounds_json = ?1 WHERE id = ?2",
-                params![&bounds_json, note_id],
-            );
+            self.conn
+                .execute(
+                    "UPDATE notes_meta SET bounds_json = ?1 WHERE id = ?2",
+                    params![&bounds_json, note_id],
+                )
+                .map_err(|e| format!("保存窗口位置失败: {e}"))?;
         }
         Ok(())
     }
@@ -1157,7 +1231,14 @@ impl StorageEngine {
         let hash = hex::encode(hasher.finalize());
         let short = &hash[..20];
         let clean_ext = ext.trim_start_matches('.').to_lowercase();
-        let ext_final = if clean_ext.is_empty() { "png" } else { &clean_ext };
+        let ext_final = if !clean_ext.is_empty()
+            && clean_ext.len() <= 8
+            && clean_ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            clean_ext.as_str()
+        } else {
+            "png"
+        };
         let filename = format!("{short}.{ext_final}");
         let full_path = self.paths.assets_dir.join(&filename);
         if !full_path.exists() {
@@ -1167,11 +1248,22 @@ impl StorageEngine {
         Ok(format!("../assets/{filename}"))
     }
 
-    pub fn resolve_asset_abs_path(&self, rel_or_name: &str) -> PathBuf {
+    pub fn resolve_asset_abs_path(&self, rel_or_name: &str) -> Result<PathBuf, String> {
         let trimmed = rel_or_name
+            .trim()
             .trim_start_matches("../assets/")
             .trim_start_matches("assets/");
-        self.paths.assets_dir.join(trimmed)
+        if trimmed.is_empty()
+            || trimmed == ".."
+            || trimmed == "."
+            || trimmed.contains('/')
+            || trimmed.contains('\\')
+            || trimmed.contains(':')
+            || trimmed.chars().any(char::is_control)
+        {
+            return Err("非法的附件文件路径".into());
+        }
+        Ok(self.paths.assets_dir.join(trimmed))
     }
 
     pub fn create_backup_zip(&self) -> Result<BackupInfo, String> {
@@ -1345,19 +1437,36 @@ impl StorageEngine {
                 rem.last_fired_at = Some(now.to_rfc3339());
                 match rem.repeat_rule.as_str() {
                     "daily" => {
-                        let next = fire_dt + Duration::days(1);
+                        let mut next = fire_dt;
+                        let mut guard = 0u32;
+                        while next.with_timezone(&Utc) <= now && guard < 100_000 {
+                            next += Duration::days(1);
+                            guard += 1;
+                        }
                         rem.fire_at = next.to_rfc3339();
                     }
                     "weekdays" => {
-                        let mut next = fire_dt + Duration::days(1);
-                        while matches!(next.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun)
-                        {
+                        let mut next = fire_dt;
+                        let mut guard = 0u32;
+                        loop {
                             next += Duration::days(1);
+                            guard += 1;
+                            if (next.with_timezone(&Utc) > now
+                                && !matches!(next.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun))
+                                || guard >= 200_000
+                            {
+                                break;
+                            }
                         }
                         rem.fire_at = next.to_rfc3339();
                     }
                     "weekly" => {
-                        let next = fire_dt + Duration::days(7);
+                        let mut next = fire_dt;
+                        let mut guard = 0u32;
+                        while next.with_timezone(&Utc) <= now && guard < 100_000 {
+                            next += Duration::days(7);
+                            guard += 1;
+                        }
                         rem.fire_at = next.to_rfc3339();
                     }
                     _ => {
@@ -1414,15 +1523,26 @@ impl StorageEngine {
             .map_err(|e| e.to_string())?;
 
         self.prune_clipboard(max_items);
-        Ok(Some(ClipboardItem {
-            id,
-            kind: "text".into(),
-            content: text.to_string(),
-            preview,
-            asset_path: None,
-            pinned: false,
-            created_at: now,
-        }))
+        // Read back the actual stored row: ON CONFLICT(content_hash) keeps the EXISTING row's id/pinned,
+        // returning the freshly generated UUID would hand the frontend an id that cannot be deleted.
+        self.conn
+            .query_row(
+                "SELECT id, kind, content, preview, asset_path, pinned, created_at FROM clipboard_history WHERE content_hash = ?1",
+                params![&hash],
+                |r| {
+                    Ok(ClipboardItem {
+                        id: r.get(0)?,
+                        kind: r.get(1)?,
+                        content: r.get(2)?,
+                        preview: r.get(3)?,
+                        asset_path: r.get(4)?,
+                        pinned: r.get::<_, i64>(5)? != 0,
+                        created_at: r.get(6)?,
+                    })
+                },
+            )
+            .map(Some)
+            .map_err(|e| format!("读取剪贴板记录失败: {e}"))
     }
 
     pub fn add_clipboard_image(&mut self, png_bytes: &[u8], max_items: usize) -> Result<Option<ClipboardItem>, String> {
@@ -1442,15 +1562,24 @@ impl StorageEngine {
             .map_err(|e| e.to_string())?;
 
         self.prune_clipboard(max_items);
-        Ok(Some(ClipboardItem {
-            id,
-            kind: "image".into(),
-            content: md_img,
-            preview: "[图片剪贴板]".into(),
-            asset_path: Some(rel),
-            pinned: false,
-            created_at: now,
-        }))
+        self.conn
+            .query_row(
+                "SELECT id, kind, content, preview, asset_path, pinned, created_at FROM clipboard_history WHERE content_hash = ?1",
+                params![&hash],
+                |r| {
+                    Ok(ClipboardItem {
+                        id: r.get(0)?,
+                        kind: r.get(1)?,
+                        content: r.get(2)?,
+                        preview: r.get(3)?,
+                        asset_path: r.get(4)?,
+                        pinned: r.get::<_, i64>(5)? != 0,
+                        created_at: r.get(6)?,
+                    })
+                },
+            )
+            .map(Some)
+            .map_err(|e| format!("读取剪贴板记录失败: {e}"))
     }
 
     pub fn delete_clipboard_item(&mut self, id: &str) -> Result<(), String> {
@@ -1555,10 +1684,16 @@ impl StorageEngine {
             Some(PathBuf::from(&note.file_path))
         };
 
-        // Rename file on disk cleanly if title changed
+        // Rename existing file BEFORE replacing contents so a failed write never leaves us with
+        // neither the old file nor the new file on disk (data-loss prevention on title change).
         if let Some(ref prev) = old_path {
             if prev != &desired_path && prev.exists() {
-                let _ = fs::remove_file(prev);
+                if fs::rename(prev, &desired_path).is_err() {
+                    fs::copy(prev, &desired_path)
+                        .and_then(|_| fs::remove_file(prev))
+                        .map_err(|e| format!("重命名笔记文件失败: {e}"))?;
+                }
+                self.known_hashes.remove(&prev.to_string_lossy().to_string());
             }
         }
         note.file_path = desired_path.to_string_lossy().to_string();
@@ -1566,13 +1701,7 @@ impl StorageEngine {
         let markdown_raw = serialize_note_markdown(&note)?;
         let hash = content_hash(&markdown_raw);
 
-        // Atomic write via temporary sibling file
-        let tmp_path = desired_path.with_extension("md.tmp");
-        fs::write(&tmp_path, &markdown_raw)
-            .map_err(|e| format!("Failed to write note file: {e}"))?;
-        fs::rename(&tmp_path, &desired_path)
-            .or_else(|_| fs::copy(&tmp_path, &desired_path).map(|_| ()).and_then(|_| fs::remove_file(&tmp_path)))
-            .map_err(|e| format!("Failed to finalize note file: {e}"))?;
+        Self::atomic_write_text(&desired_path, &markdown_raw)?;
 
         self.known_hashes.insert(note.file_path.clone(), hash.clone());
         self.upsert_note_in_db(&note, &hash)?;
@@ -1583,12 +1712,38 @@ impl StorageEngine {
         Ok(note)
     }
 
-    fn upsert_note_in_db(&self, note: &Note, hash: &str) -> Result<(), String> {
+    /// Writes `content` atomically via a unique sibling `.tmp` file so readers and the file watcher
+    /// never observe partially written files. Also ignores `.tmp` files in the watcher.
+    fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
+        let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("data");
+        let tmp_path = path.with_file_name(format!(".{file_name}.{}.tmp", Uuid::new_v4().simple()));
+        fs::write(&tmp_path, content).map_err(|e| format!("写入临时文件失败 ({}): {e}", path.display()))?;
+        if fs::rename(&tmp_path, path).is_err() {
+            fs::copy(&tmp_path, path)
+                .map(|_| ())
+                .and_then(|_| fs::remove_file(&tmp_path))
+                .map_err(|e| format!("替换目标文件失败 ({}): {e}", path.display()))?;
+        }
+        Ok(())
+    }
+
+    fn upsert_note_in_db(&mut self, note: &Note, hash: &str) -> Result<(), String> {
         let tags_json = serde_json::to_string(&note.tags).unwrap_or_else(|_| "[]".into());
         let bounds_json = serde_json::to_string(&note.bounds).unwrap_or_else(|_| "{}".into());
+        let safe_opacity = if note.opacity.is_finite() {
+            note.opacity.clamp(0.25, 1.0)
+        } else {
+            0.98
+        };
 
-        self.conn
-            .execute(
+        // All-or-nothing transaction: if FTS or todo indexing fails, roll back notes_meta too so the
+        // search index never loses a note while the main row exists.
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| format!("开启写入事务失败: {e}"))?;
+
+        tx.execute(
                 "INSERT INTO notes_meta (
                     id, title, content, skin, paper_color, celadon_watermark, ink_variant, ink_watermark,
                     workspace, tags_json, pinned, locked, collapsed, click_through, edge_dock,
@@ -1634,7 +1789,7 @@ impl StorageEngine {
                     if note.collapsed { 1 } else { 0 },
                     if note.click_through { 1 } else { 0 },
                     &note.edge_dock,
-                    note.opacity,
+                    safe_opacity,
                     note.font_size.clamp(12, 28) as i64,
                     &bounds_json,
                     if note.archived { 1 } else { 0 },
@@ -1648,27 +1803,26 @@ impl StorageEngine {
             .map_err(|e| format!("Failed to upsert note_meta: {e}"))?;
 
         // Update FTS5 index (omit plaintext body if locked)
-        let _ = self
-            .conn
-            .execute("DELETE FROM notes_fts WHERE note_id = ?1", params![&note.id]);
+        tx.execute("DELETE FROM notes_fts WHERE note_id = ?1", params![&note.id])
+            .map_err(|e| format!("清理全文索引失败: {e}"))?;
         if !note.deleted {
             let fts_body = if note.locked { "" } else { note.content.as_str() };
             let tags_joined = note.tags.join(" ");
-            let _ = self.conn.execute(
+            tx.execute(
                 "INSERT INTO notes_fts (note_id, title, tags, content) VALUES (?1, ?2, ?3, ?4)",
                 params![&note.id, &note.title, &tags_joined, fts_body],
-            );
+            )
+            .map_err(|e| format!("写入全文索引失败: {e}"))?;
         }
 
         // Rebuild todos_index for this note
-        let _ = self
-            .conn
-            .execute("DELETE FROM todos_index WHERE note_id = ?1", params![&note.id]);
+        tx.execute("DELETE FROM todos_index WHERE note_id = ?1", params![&note.id])
+            .map_err(|e| format!("清理待办索引失败: {e}"))?;
         if !note.deleted && !note.locked {
             let mut present = note.clone();
             present.is_unlocked = true;
             for todo in extract_todos(&present) {
-                let _ = self.conn.execute(
+                tx.execute(
                     "INSERT INTO todos_index (note_id, note_title, line_number, text, checked, skin, updated_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
@@ -1680,10 +1834,13 @@ impl StorageEngine {
                         todo.skin.as_str(),
                         &todo.updated_at,
                     ],
-                );
+                )
+                .map_err(|e| format!("写入待办索引失败: {e}"))?;
             }
         }
 
+        tx.commit()
+            .map_err(|e| format!("提交写入事务失败: {e}"))?;
         Ok(())
     }
 
@@ -2323,5 +2480,196 @@ mod tests {
         let welcome = engine.get_note(&welcome_id).unwrap().unwrap();
         assert!(welcome.pinned);
         assert!(engine.load_config().welcome_unpinned_v1);
+    }
+
+    fn empty_update(id: &str) -> NoteUpdatePayload {
+        NoteUpdatePayload {
+            id: id.to_string(),
+            title: None,
+            content: None,
+            skin: None,
+            paper_color: None,
+            celadon_watermark: None,
+            ink_variant: None,
+            ink_watermark: None,
+            workspace: None,
+            tags: None,
+            pinned: None,
+            collapsed: None,
+            click_through: None,
+            edge_dock: None,
+            opacity: None,
+            font_size: None,
+            bounds: None,
+            archived: None,
+        }
+    }
+
+    #[test]
+    fn title_rename_preserves_files_and_leaves_no_tmp_files() {
+        let tmp = tempdir().unwrap();
+        let mut engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+        let created = engine
+            .create_note(None, Some("旧标题".into()), Some("重要正文内容".into()))
+            .unwrap();
+        let old_path = PathBuf::from(&created.file_path);
+        assert!(old_path.exists());
+
+        let mut p = empty_update(&created.id);
+        p.title = Some("新标题".into());
+        p.content = Some("重要正文内容 + 追加".into());
+        let updated = engine.update_note(p).unwrap();
+        let new_path = PathBuf::from(&updated.file_path);
+
+        assert_ne!(old_path, new_path);
+        assert!(new_path.exists());
+        assert!(!old_path.exists());
+        let on_disk = fs::read_to_string(&new_path).unwrap();
+        assert!(on_disk.contains("重要正文内容 + 追加"));
+
+        let leftovers: Vec<_> = fs::read_dir(&engine.paths.notes_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn disk_sync_skips_broken_yaml_and_keeps_bound_id_for_file() {
+        let tmp = tempdir().unwrap();
+        let mut engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+        let created = engine
+            .create_note(None, Some("绑定测试".into()), Some("原始正文".into()))
+            .unwrap();
+        let count_before = engine.list_notes(false).unwrap().len();
+        let path = PathBuf::from(&created.file_path);
+
+        // 1) Broken YAML frontmatter must NOT overwrite DB body or split into a new note.
+        fs::write(&path, "---\nid: [broken\n---\n半截内容").unwrap();
+        engine.sync_from_disk().unwrap();
+        let intact = engine.get_note(&created.id).unwrap().unwrap();
+        assert_eq!(intact.content, "原始正文");
+        assert_eq!(engine.list_notes(false).unwrap().len(), count_before);
+
+        // 2) Externally modified frontmatter id must still map to the bound file_path's note id.
+        let mut tampered = created.clone();
+        tampered.id = "manually-edited-id".into();
+        tampered.content = "外部合法修改".into();
+        let tampered_md = serialize_note_markdown(&tampered).unwrap();
+        fs::write(&path, tampered_md).unwrap();
+        engine.sync_from_disk().unwrap();
+        assert!(engine.get_note("manually-edited-id").unwrap().is_none());
+        let rebound = engine.get_note(&created.id).unwrap().unwrap();
+        assert_eq!(rebound.content, "外部合法修改");
+        assert_eq!(engine.list_notes(false).unwrap().len(), count_before);
+    }
+
+    #[test]
+    fn copied_markdown_with_same_id_does_not_overwrite_original() {
+        let tmp = tempdir().unwrap();
+        let mut engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+        let a = engine
+            .create_note(None, Some("便签A".into()), Some("A 的内容".into()))
+            .unwrap();
+        let count_before = engine.list_notes(false).unwrap().len();
+
+        let copy_path = engine.paths.notes_dir.join("外部复制的副本.md");
+        fs::copy(&a.file_path, &copy_path).unwrap();
+        engine.sync_from_disk().unwrap();
+
+        let after = engine.list_notes(false).unwrap();
+        assert_eq!(after.len(), count_before + 1, "copied file should become its own note, not overwrite A");
+        let b = after.into_iter().find(|n| n.id != a.id && n.content == "A 的内容").unwrap();
+
+        // Editing A afterwards must never touch B's content or B's file.
+        let mut p = empty_update(&a.id);
+        p.content = Some("A 被单独修改".into());
+        engine.update_note(p).unwrap();
+
+        let b_after = engine.get_note(&b.id).unwrap().unwrap();
+        assert_eq!(b_after.content, "A 的内容");
+        assert!(Path::new(&a.file_path).exists());
+        assert!(Path::new(&b.file_path).exists());
+    }
+
+    #[test]
+    fn clipboard_dedup_returns_real_existing_id_for_deletion() {
+        let tmp = tempdir().unwrap();
+        let mut engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+        let first = engine.add_clipboard_text("重复的剪贴板内容", 50).unwrap().unwrap();
+        let second = engine.add_clipboard_text("重复的剪贴板内容", 50).unwrap().unwrap();
+        assert_eq!(first.id, second.id, "second upsert must return the stored row id, not a fresh random UUID");
+
+        engine.delete_clipboard_item(&second.id).unwrap();
+        assert!(engine.list_clipboard().unwrap().is_empty());
+    }
+
+    #[test]
+    fn non_finite_update_fields_are_ignored_without_corrupting_sqlite_rows() {
+        let tmp = tempdir().unwrap();
+        let mut engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+        let note = engine.create_note(None, Some("数值防护".into()), Some("body".into())).unwrap();
+
+        let mut p = empty_update(&note.id);
+        p.opacity = Some(f64::NAN);
+        p.bounds = Some(NoteBounds { x: f64::NAN, y: 0.0, w: 400.0, h: 400.0 });
+        let updated = engine.update_note(p).unwrap();
+        assert_eq!(updated.opacity, note.opacity);
+        assert_eq!(updated.bounds.x, note.bounds.x);
+
+        // Must still be listable and readable from SQLite (NaN would become NULL and fail row decode).
+        assert!(engine.list_notes(false).unwrap().iter().any(|n| n.id == note.id));
+    }
+
+    #[test]
+    fn overdue_recurring_reminder_does_not_burst_on_next_tick() {
+        let tmp = tempdir().unwrap();
+        let mut engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+        let rem = Reminder {
+            id: "rem-burst-test".into(),
+            note_id: "note-1".into(),
+            note_title: "喝水".into(),
+            fire_at: (Utc::now() - Duration::days(3)).to_rfc3339(),
+            repeat_rule: "daily".into(),
+            enabled: true,
+            last_fired_at: None,
+        };
+        engine.upsert_reminder(rem).unwrap();
+
+        let first = engine.pop_due_reminders().unwrap();
+        assert_eq!(first.len(), 1);
+        // Ten seconds later, the next tick must NOT re-fire the backlog from yesterday/day-before.
+        let second = engine.pop_due_reminders().unwrap();
+        assert!(second.is_empty(), "recurring reminder should advance past now, not fire backlog every 10s");
+
+        let stored = engine.list_reminders().unwrap().into_iter().find(|r| r.id == "rem-burst-test").unwrap();
+        let next_dt = DateTime::parse_from_rfc3339(&stored.fire_at).unwrap();
+        assert!(next_dt.with_timezone(&Utc) > Utc::now());
+    }
+
+    #[test]
+    fn asset_path_resolution_rejects_traversal_and_absolute_paths() {
+        let tmp = tempdir().unwrap();
+        let engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+        let ok = engine.resolve_asset_abs_path("../assets/pic.png").unwrap();
+        assert_eq!(ok.parent().unwrap(), engine.paths.assets_dir.as_path());
+
+        assert!(engine.resolve_asset_abs_path("../../secret.md").is_err());
+        assert!(engine.resolve_asset_abs_path("assets/nested/x.png").is_err());
+        assert!(engine.resolve_asset_abs_path("C:/Windows/win.ini").is_err());
+        assert!(engine.resolve_asset_abs_path("").is_err());
+    }
+
+    #[test]
+    fn corrupted_config_is_backed_up_and_saved_atomically() {
+        let tmp = tempdir().unwrap();
+        let engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+        fs::write(&engine.paths.config_path, "{ truncated invalid json").unwrap();
+        let cfg = engine.load_config();
+        assert!(engine.paths.config_path.with_extension("json.corrupt.bak").exists());
+        engine.save_config(&cfg).unwrap();
+        let reloaded = engine.load_config();
+        assert_eq!(reloaded.default_font_size, cfg.default_font_size);
     }
 }

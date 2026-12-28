@@ -77,9 +77,26 @@ pub fn capture_virtual_screen() -> Result<(Vec<u8>, ScreenCaptureResult), String
         let width = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1) as u32;
         let height = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1) as u32;
 
+        let buf_len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|v| v.checked_mul(4))
+            .ok_or("截屏尺寸溢出")?;
+
         let hdc_screen = GetDC(HWND::default());
+        if hdc_screen.0.is_null() {
+            return Err("无法获取屏幕 DC".into());
+        }
         let hdc_mem = CreateCompatibleDC(hdc_screen);
+        if hdc_mem.0.is_null() {
+            let _ = ReleaseDC(HWND::default(), hdc_screen);
+            return Err("无法创建内存兼容 DC".into());
+        }
         let hbm = CreateCompatibleBitmap(hdc_screen, width as i32, height as i32);
+        if hbm.0.is_null() {
+            let _ = DeleteDC(hdc_mem);
+            let _ = ReleaseDC(HWND::default(), hdc_screen);
+            return Err("无法创建兼容位图".into());
+        }
         let old = SelectObject(hdc_mem, HGDIOBJ(hbm.0));
 
         let blt_ok = BitBlt(
@@ -107,8 +124,8 @@ pub fn capture_virtual_screen() -> Result<(Vec<u8>, ScreenCaptureResult), String
             ..Default::default()
         };
 
-        let mut bgra = vec![0u8; (width * height * 4) as usize];
-        GetDIBits(
+        let mut bgra = vec![0u8; buf_len];
+        let copied = GetDIBits(
             hdc_mem,
             hbm,
             0,
@@ -123,7 +140,7 @@ pub fn capture_virtual_screen() -> Result<(Vec<u8>, ScreenCaptureResult), String
         let _ = DeleteDC(hdc_mem);
         let _ = ReleaseDC(HWND::default(), hdc_screen);
 
-        if blt_ok.is_err() {
+        if blt_ok.is_err() || copied == 0 {
             return Err("Win32 BitBlt 截屏失败".into());
         }
 

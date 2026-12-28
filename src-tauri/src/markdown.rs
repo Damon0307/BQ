@@ -130,9 +130,21 @@ pub fn parse_note_markdown(raw: &str, file_path: &str, deleted: bool) -> Note {
                     collapsed: fm.collapsed,
                     click_through: fm.click_through,
                     edge_dock: fm.edge_dock,
-                    opacity: fm.opacity.clamp(0.25, 1.0),
+                    opacity: if fm.opacity.is_finite() {
+                        fm.opacity.clamp(0.25, 1.0)
+                    } else {
+                        default_opacity()
+                    },
                     font_size: fm.font_size.clamp(12, 28),
-                    bounds: fm.bounds,
+                    bounds: if fm.bounds.x.is_finite()
+                        && fm.bounds.y.is_finite()
+                        && fm.bounds.w.is_finite()
+                        && fm.bounds.h.is_finite()
+                    {
+                        fm.bounds
+                    } else {
+                        NoteBounds::default()
+                    },
                     archived: fm.archived,
                     deleted,
                     file_path: file_path.to_string(),
@@ -205,6 +217,20 @@ pub fn safe_note_filename(title: &str, id: &str) -> String {
     } else {
         format!("{slug}-{short_id}.md")
     }
+}
+
+/// Returns true when the text opens a YAML frontmatter fence but cannot be parsed into valid
+/// Frontmatter (unclosed fence or invalid YAML/schema). Disk sync uses this to skip importing a
+/// half-written or corrupted frontmatter block as plain body text under a random new UUID.
+pub fn has_broken_frontmatter(raw: &str) -> bool {
+    let normalized = raw.replace("\r\n", "\n");
+    if let Some(rest) = normalized.strip_prefix("---\n") {
+        return match rest.find("\n---\n") {
+            Some(end_idx) => serde_yaml::from_str::<Frontmatter>(&rest[..end_idx]).is_err(),
+            None => true,
+        };
+    }
+    false
 }
 
 /// Parses Markdown checkbox task items (`- [ ]` / `- [x]` / `* [ ]`) with 1-based line numbers.
@@ -329,5 +355,23 @@ mod tests {
 
         let toggled = toggle_todo_line(&parsed.content, 1, true);
         assert!(toggled.starts_with("- [x] 泡一壶茶"));
+    }
+
+    #[test]
+    fn broken_frontmatter_is_distinguished_from_plain_markdown() {
+        assert!(!has_broken_frontmatter("纯文本无 frontmatter"));
+        let valid = "---\nid: a\ntitle: t\nskin: classic-paper\n---\n\nbody";
+        assert!(!has_broken_frontmatter(valid));
+        assert!(has_broken_frontmatter("---\nid: a\ntitle: unclosed\n"));
+        assert!(has_broken_frontmatter("---\nid: 123\n---\nbody"));
+    }
+
+    #[test]
+    fn non_finite_yaml_opacity_and_bounds_fall_back_safely() {
+        let raw = "---\nid: n1\ntitle: t\nskin: classic-paper\nopacity: .nan\nbounds:\n  x: .nan\n  y: 10.0\n  w: 300.0\n  h: 400.0\n---\n\nhello";
+        assert!(!has_broken_frontmatter(raw));
+        let note = parse_note_markdown(raw, "n1.md", false);
+        assert!(note.opacity.is_finite());
+        assert!(note.bounds.x.is_finite());
     }
 }

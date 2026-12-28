@@ -27,36 +27,32 @@ use windows::{
     start_screen_capture, toggle_all_notes, toggle_boss_key, unlock_all_click_through, AppState,
 };
 
-pub fn reload_shortcuts(app: &tauri::AppHandle, state: &AppState) {
+/// Unregisters existing shortcuts and registers the provided config, returning an error listing
+/// any shortcuts that failed (invalid syntax or already taken by another app) so callers can roll back.
+pub(crate) fn apply_shortcut_config(
+    app: &tauri::AppHandle,
+    shortcuts: &models::ShortcutConfig,
+) -> Result<(), String> {
     let _ = app.global_shortcut().unregister_all();
-    register_shortcuts(app, state);
-}
-
-fn register_shortcuts(app: &tauri::AppHandle, state: &AppState) {
-    let cfg = match state.storage.lock() {
-        Ok(g) => g.load_config(),
-        Err(_) => return,
-    };
 
     let pairs: Vec<(String, &'static str)> = vec![
-        (cfg.shortcuts.new_note, "new_note"),
-        (cfg.shortcuts.toggle_all, "toggle_all"),
-        (cfg.shortcuts.quick_search, "quick_search"),
-        (cfg.shortcuts.quick_capture, "quick_capture"),
-        (cfg.shortcuts.boss_key, "boss_key"),
-        (cfg.shortcuts.capture_pin, "capture_pin"),
-        (cfg.shortcuts.clipboard_panel, "clipboard_panel"),
-        (cfg.shortcuts.unlock_click_through, "unlock_click_through"),
+        (shortcuts.new_note.clone(), "new_note"),
+        (shortcuts.toggle_all.clone(), "toggle_all"),
+        (shortcuts.quick_search.clone(), "quick_search"),
+        (shortcuts.quick_capture.clone(), "quick_capture"),
+        (shortcuts.boss_key.clone(), "boss_key"),
+        (shortcuts.capture_pin.clone(), "capture_pin"),
+        (shortcuts.clipboard_panel.clone(), "clipboard_panel"),
+        (shortcuts.unlock_click_through.clone(), "unlock_click_through"),
     ];
 
+    let mut failures: Vec<String> = Vec::new();
     for (shortcut_str, action) in pairs {
         if shortcut_str.trim().is_empty() {
             continue;
         }
         let action_name = action;
-        let _ = app
-            .global_shortcut()
-            .on_shortcut(shortcut_str.as_str(), move |app_handle, _shortcut, event| {
+        if let Err(e) = app.global_shortcut().on_shortcut(shortcut_str.as_str(), move |app_handle, _shortcut, event| {
                 if event.state() != ShortcutState::Pressed {
                     return;
                 }
@@ -98,7 +94,18 @@ fn register_shortcuts(app: &tauri::AppHandle, state: &AppState) {
                         _ => {}
                     }
                 });
-            });
+        }) {
+            failures.push(format!("{shortcut_str} ({e})"));
+        }
+    }
+
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "部分全局快捷键注册失败（可能格式无效或已被其他软件占用）：{}",
+            failures.join("；")
+        ))
     }
 }
 
@@ -248,6 +255,7 @@ pub fn run() {
         clipboard_cfg,
         http_client: market::build_http_client(),
         market_runtime: Arc::new(Mutex::new(market::MarketRuntimeState::default())),
+        market_refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
     };
 
     tauri::Builder::default()
@@ -269,7 +277,9 @@ pub fn run() {
             }
 
             let _ = setup_tray(app);
-            register_shortcuts(&handle, &state);
+            if let Ok(guard) = state.storage.lock() {
+                let _ = apply_shortcut_config(&handle, &guard.load_config().shortcuts);
+            }
 
             // Spawn background services: .md watcher, reminder + auto-relock ticker, clipboard monitor, A-share market watch
             watcher::spawn_notes_watcher(handle.clone(), Arc::clone(&storage_arc), notes_dir);

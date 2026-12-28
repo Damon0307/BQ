@@ -27,6 +27,21 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+/**
+ * Tauri v2 commands reject with plain strings (Result<T, String>) rather than Error instances.
+ * Extracts the real backend message so error toasts show the actionable cause (wrong password,
+ * file locked, shortcut conflict) instead of a generic fallback.
+ */
+export function errorMessage(err: unknown, fallback: string): string {
+  if (typeof err === "string" && err.trim()) return err;
+  if (err instanceof Error && err.message.trim()) return err.message;
+  if (err && typeof err === "object" && "message" in err) {
+    const m = (err as { message?: unknown }).message;
+    if (typeof m === "string" && m.trim()) return m;
+  }
+  return fallback;
+}
+
 // ---- Browser Demo / Fallback Storage (for UI preview outside Windows Tauri) ----
 const MOCK_STORAGE_KEY = "bq_portable_preview_v1";
 
