@@ -3,6 +3,7 @@ import {
   ArchiveRestore,
   Bell,
   CalendarDays,
+  TrendingUp,
   Camera,
   CheckSquare,
   Clipboard,
@@ -43,6 +44,7 @@ import {
   SkinId,
   TodoItem,
 } from "../types";
+import { MarketPanel } from "./MarketPanel";
 import { CalendarTimelineView } from "./CalendarTimelineView";
 import { ClipboardPanel } from "./ClipboardPanel";
 import {
@@ -55,6 +57,7 @@ import { TodoAggregateView } from "./TodoAggregateView";
 
 type HubTab =
   | "notes"
+  | "market"
   | "calendar"
   | "todos"
   | "clipboard"
@@ -589,7 +592,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       <div className="relative z-10 flex min-h-0 flex-1">
         {/* Left Navigation Sidebar */}
         <aside
-          className="flex w-52 shrink-0 flex-col justify-between border-r p-3"
+          className="flex w-52 shrink-0 overflow-y-auto flex-col justify-between border-r p-3"
           style={{
             borderColor: "var(--bq-border)",
             background: "var(--bq-surface)",
@@ -598,6 +601,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           <nav className="space-y-1.5 text-sm">
             {[
               { id: "notes" as HubTab, label: "全部便签", icon: StickyNote, badge: notes.length },
+              { id: "market" as HubTab, label: "股票盯盘", icon: TrendingUp, badge: config?.watchlist?.length ?? 0 },
               {
                 id: "calendar" as HubTab,
                 label: "日历时间轴",
@@ -956,6 +960,18 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             </div>
           )}
 
+          {tab === "market" && config && (
+            <MarketPanel
+              items={config.watchlist ?? []}
+              save={(watchlist) => handleUpdateConfig({ watchlist })}
+              write={async (title, content) => {
+                const created = await api.createNote({ title, content, openWindow: true });
+                onOpenNoteInPreview?.(created);
+                await refreshAll();
+                showToast("已创建复盘便签");
+              }}
+            />
+          )}
           {tab === "calendar" && (
             <CalendarTimelineView
               notes={notes}

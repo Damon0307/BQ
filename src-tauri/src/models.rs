@@ -220,6 +220,8 @@ impl Default for ShortcutConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default)]
+    pub watchlist: Vec<WatchEntry>,
     pub default_skin: SkinId,
     pub default_paper_color: String,
     #[serde(default = "default_celadon_watermark")]
@@ -260,6 +262,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            watchlist: Vec::new(),
             default_skin: SkinId::ClassicPaper,
             default_paper_color: "celadon".into(),
             default_celadon_watermark: default_celadon_watermark(),
@@ -306,4 +309,11 @@ pub struct ScreenCaptureResult {
     pub height: u32,
     pub origin_x: i32,
     pub origin_y: i32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct WatchEntry {
+    pub symbol: String,
+    pub upper: Option<f64>,
+    pub lower: Option<f64>,
 }

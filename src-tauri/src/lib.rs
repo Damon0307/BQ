@@ -3,6 +3,7 @@ pub mod clipboard;
 pub mod commands;
 pub mod crypto;
 pub mod markdown;
+mod market;
 pub mod models;
 pub mod portable;
 pub mod reminder;
@@ -259,6 +260,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            market::market_quotes,
             commands::list_notes,
             commands::get_note,
             commands::create_note,

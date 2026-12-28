@@ -123,6 +123,7 @@ export interface CustomFontInfo {
 }
 
 export interface AppConfig {
+  watchlist?: import("../lib/market").Watch[];
   default_skin: SkinId;
   default_paper_color: string;
   default_celadon_watermark: string;
