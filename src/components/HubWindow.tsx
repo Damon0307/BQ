@@ -45,8 +45,8 @@ import {
 import { ClipboardPanel } from "./ClipboardPanel";
 import {
   CeladonSmokeDecorations,
+  TibetSnowDecorations,
   VermilionSeal,
-  WarmTeaDecorations,
 } from "./InkDecorations";
 import { SkinPicker } from "./SkinPicker";
 import { TodoAggregateView } from "./TodoAggregateView";
@@ -61,7 +61,7 @@ interface HubWindowProps {
 
 const SKIN_BADGE: Record<SkinId, { label: string; dot: string }> = {
   "classic-paper": { label: "青瓦炊烟", dot: "#1f766a" },
-  "warm-tea": { label: "琥珀暖茶", dot: "#be5d2b" },
+  "tibet-snow": { label: "雪域圣山", dot: "#14729e" },
   "minimal-light": { label: "极简雾白", dot: "#2563eb" },
   "midnight-dark": { label: "暗夜护眼", dot: "#475569" },
 };
@@ -215,7 +215,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   });
 
   const activeSkin: SkinId = config?.default_skin ?? "classic-paper";
-  const isWarmTea = activeSkin === "warm-tea";
+  const isTibetSnow = activeSkin === "tibet-snow";
   const isCeladon = activeSkin === "classic-paper";
   const sealChar = (config?.seal_char || "钉").trim().slice(0, 1) || "钉";
 
@@ -336,13 +336,13 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       className="bq-skin flex h-full w-full flex-col"
       data-skin={activeSkin}
       data-paper={config?.default_paper_color ?? "celadon"}
-      data-ink-variant={config?.default_ink_variant ?? "day"}
+      data-ink-variant={config?.default_ink_variant ?? "glacier"}
       data-ink-font={config?.ink_font_style ?? "sans"}
     >
-      {isWarmTea && (
-        <WarmTeaDecorations
-          watermark={config?.default_ink_watermark ?? "leaf"}
-          variant={config?.default_ink_variant ?? "day"}
+      {isTibetSnow && (
+        <TibetSnowDecorations
+          watermark={config?.default_ink_watermark ?? "peaks"}
+          variant={config?.default_ink_variant ?? "glacier"}
         />
       )}
       {isCeladon && (
@@ -362,7 +362,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         onMouseDown={handleHeaderDrag}
       >
         <div className="flex items-center gap-3">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.2" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.3" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -388,7 +388,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.2 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.3 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -435,12 +435,12 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
           <button
             type="button"
-            onClick={() => void handleCreateNote("warm-tea")}
+            onClick={() => void handleCreateNote("tibet-snow")}
             className="flex items-center gap-1 rounded-lg border px-3 py-1.5 text-[13px] transition hover:bg-black/10 cursor-pointer"
             style={{ borderColor: "var(--bq-border)", background: "var(--bq-surface)" }}
           >
             <Plus size={14} />
-            暖茶
+            雪山
           </button>
 
           <button
@@ -765,7 +765,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                     [
                       ["all", "全部"],
                       ["classic-paper", "青烟"],
-                      ["warm-tea", "暖茶"],
+                      ["tibet-snow", "雪山"],
                       ["minimal-light", "雾白"],
                       ["midnight-dark", "暗夜"],
                     ] as const

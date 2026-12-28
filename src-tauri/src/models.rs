@@ -6,8 +6,8 @@ pub enum SkinId {
     ClassicPaper,
     MinimalLight,
     MidnightDark,
-    #[serde(alias = "ink-wash")]
-    WarmTea,
+    #[serde(alias = "warm-tea", alias = "ink-wash")]
+    TibetSnow,
 }
 
 impl Default for SkinId {
@@ -22,7 +22,7 @@ impl SkinId {
             Self::ClassicPaper => "classic-paper",
             Self::MinimalLight => "minimal-light",
             Self::MidnightDark => "midnight-dark",
-            Self::WarmTea => "warm-tea",
+            Self::TibetSnow => "tibet-snow",
         }
     }
 
@@ -31,7 +31,7 @@ impl SkinId {
             "classic-paper" => Self::ClassicPaper,
             "minimal-light" => Self::MinimalLight,
             "midnight-dark" => Self::MidnightDark,
-            "warm-tea" | "ink-wash" => Self::WarmTea,
+            "tibet-snow" | "warm-tea" | "ink-wash" => Self::TibetSnow,
             _ => Self::ClassicPaper,
         }
     }
@@ -263,8 +263,8 @@ impl Default for AppConfig {
             default_skin: SkinId::ClassicPaper,
             default_paper_color: "celadon".into(),
             default_celadon_watermark: default_celadon_watermark(),
-            default_ink_variant: "day".into(),
-            default_ink_watermark: "leaf".into(),
+            default_ink_variant: "glacier".into(),
+            default_ink_watermark: "peaks".into(),
             ink_font_style: "sans".into(),
             default_font_size: default_font_size(),
             ui_scale: default_ui_scale(),

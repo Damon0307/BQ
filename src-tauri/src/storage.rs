@@ -282,8 +282,8 @@ impl StorageEngine {
                 skin: SkinId::ClassicPaper,
                 paper_color: "celadon".into(),
                 celadon_watermark: "smoke".into(),
-                ink_variant: "day".into(),
-                ink_watermark: "leaf".into(),
+                ink_variant: "glacier".into(),
+                ink_watermark: "peaks".into(),
                 workspace: "默认".into(),
                 tags: vec!["欢迎".into(), "青瓦".into()],
                 pinned: true,
@@ -308,13 +308,13 @@ impl StorageEngine {
             },
             Note {
                 id: Uuid::new_v4().to_string(),
-                title: "琥珀暖茶 · 今日待办".into(),
-                content: "> 一盏温茶，把今天要做的事清清爽爽理一遍。\n\n- [ ] 整理本周工作重点\n- [ ] 输入 [[青瓦炊烟 · 欢迎使用 BQ]] 可双链互跳\n- [ ] 点击底栏按钮一键导出高清皮肤长图\n- [x] 勾选任务可直接双向同步回本地 `.md` 文件".into(),
-                skin: SkinId::WarmTea,
+                title: "雪域圣山 · 今日待办".into(),
+                content: "> 圣湖如镜，雪峰晴空，把今天最重要的事理清。\n\n- [ ] 体验 **雪域圣山** 的「圣湖晴雪 / 日照金山 / 雪夜星河」与南迦雪峰、圣湖倒影、经幡山口意象\n- [ ] 输入 [[青瓦炊烟 · 欢迎使用 BQ]] 可双链互跳\n- [ ] 点击底栏按钮一键导出高清皮肤长图\n- [x] 勾选任务可直接双向同步回本地 `.md` 文件".into(),
+                skin: SkinId::TibetSnow,
                 paper_color: "celadon".into(),
                 celadon_watermark: "smoke".into(),
-                ink_variant: "day".into(),
-                ink_watermark: "leaf".into(),
+                ink_variant: "glacier".into(),
+                ink_watermark: "peaks".into(),
                 workspace: "工作".into(),
                 tags: vec!["待办".into(), "工作".into()],
                 pinned: false,
@@ -1655,8 +1655,8 @@ mod tests {
         // Create a Chinese Ink Wash note with todos
         let created = engine
             .create_note(
-                Some(SkinId::WarmTea),
-                Some("山水诗笺".into()),
+                Some(SkinId::TibetSnow),
+                Some("雪域诗笺".into()),
                 Some("采菊东篱下\n- [ ] 购买宣纸\n- [ ] 临摹兰亭序".into()),
             )
             .unwrap();

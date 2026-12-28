@@ -161,7 +161,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     query: string;
     startIdx: number;
   } | null>(null);
-  const isWarmAccent = skin === "warm-tea";
+  const isWarmAccent = skin === "tibet-snow";
   const clampedSize = Math.min(28, Math.max(12, fontSize || 16));
 
   const filteredWikiTitles = useMemo(() => {

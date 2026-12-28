@@ -53,10 +53,10 @@ fn default_celadon_watermark() -> String {
     "smoke".into()
 }
 fn default_ink_variant() -> String {
-    "day".into()
+    "glacier".into()
 }
 fn default_ink_watermark() -> String {
-    "leaf".into()
+    "peaks".into()
 }
 fn default_workspace() -> String {
     "默认".into()
@@ -292,13 +292,13 @@ mod tests {
             id: "test-12345678".into(),
             title: "水墨清单".into(),
             content: "- [ ] 泡一壶茶\n- [x] 写完核心存储".into(),
-            skin: SkinId::WarmTea,
+            skin: SkinId::TibetSnow,
             paper_color: "celadon".into(),
             celadon_watermark: "smoke".into(),
-            ink_variant: "day".into(),
-            ink_watermark: "leaf".into(),
+            ink_variant: "glacier".into(),
+            ink_watermark: "peaks".into(),
             workspace: "默认".into(),
-            tags: vec!["日常".into(), "暖茶".into()],
+            tags: vec!["日常".into(), "雪山".into()],
             pinned: true,
             locked: false,
             is_unlocked: true,
@@ -306,7 +306,7 @@ mod tests {
             click_through: false,
             edge_dock: "none".into(),
             opacity: 0.95,
-            font_size: 14,
+            font_size: 16,
             bounds: NoteBounds::default(),
             archived: false,
             deleted: false,
@@ -318,8 +318,8 @@ mod tests {
         let md = serialize_note_markdown(&note).unwrap();
         let parsed = parse_note_markdown(&md, "test.md", false);
         assert_eq!(parsed.id, note.id);
-        assert_eq!(parsed.skin, SkinId::WarmTea);
-        assert_eq!(parsed.ink_watermark, "leaf");
+        assert_eq!(parsed.skin, SkinId::TibetSnow);
+        assert_eq!(parsed.ink_watermark, "peaks");
         assert_eq!(parsed.content, note.content);
 
         let todos = extract_todos(&parsed);

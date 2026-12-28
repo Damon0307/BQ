@@ -15,30 +15,48 @@ interface CardTheme {
 }
 
 function resolveCardTheme(note: Note): CardTheme {
-  if (note.skin === "warm-tea") {
-    if (note.ink_variant === "night" || note.ink_variant === "songyan") {
+  if (note.skin === "tibet-snow") {
+    if (
+      note.ink_variant === "starry" ||
+      note.ink_variant === "night" ||
+      note.ink_variant === "songyan"
+    ) {
       return {
-        bg: "#231d19",
-        headerBg: "#2e2620",
-        border: "rgba(218, 178, 134, 0.24)",
-        text: "#f2e7d8",
-        muted: "#b5a08c",
-        accent: "#e28a4f",
-        sealBg: "#c96e35",
-        sealFg: "#fff8f0",
+        bg: "#161f2d",
+        headerBg: "#1e2a3d",
+        border: "rgba(132, 190, 232, 0.22)",
+        text: "#e9f2fb",
+        muted: "#98b2cc",
+        accent: "#5db6e5",
+        sealBg: "#3b96c9",
+        sealFg: "#f4fbff",
+        fontTitle: '"Segoe UI", "Microsoft YaHei", sans-serif',
+        fontBody: '"Segoe UI", "Microsoft YaHei", sans-serif',
+      };
+    }
+    if (note.ink_variant === "sunrise") {
+      return {
+        bg: "#f8f7f5",
+        headerBg: "#f1e9df",
+        border: "rgba(182, 108, 52, 0.24)",
+        text: "#19222d",
+        muted: "#5c6674",
+        accent: "#c46628",
+        sealBg: "#c46628",
+        sealFg: "#fffaf4",
         fontTitle: '"Segoe UI", "Microsoft YaHei", sans-serif',
         fontBody: '"Segoe UI", "Microsoft YaHei", sans-serif',
       };
     }
     return {
-      bg: "#faf5ee",
-      headerBg: "#f2e7d8",
-      border: "rgba(155, 96, 52, 0.24)",
-      text: "#2c221b",
-      muted: "#7a6150",
-      accent: "#be5d2b",
-      sealBg: "#be5d2b",
-      sealFg: "#fff9f2",
+      bg: "#f1f7fc",
+      headerBg: "#dfeef8",
+      border: "rgba(20, 114, 158, 0.24)",
+      text: "#122334",
+      muted: "#4b677f",
+      accent: "#14729e",
+      sealBg: "#14729e",
+      sealFg: "#f4fbff",
       fontTitle: '"Segoe UI", "Microsoft YaHei", sans-serif',
       fontBody: '"Segoe UI", "Microsoft YaHei", sans-serif',
     };
@@ -197,7 +215,7 @@ export function renderNoteCardPngDataUrl(note: Note, sealChar = "钉"): string {
 
   // Subtle decorative atmospheric silhouette at bottom-right
   ctx.save();
-  ctx.globalAlpha = note.skin === "warm-tea" ? 0.1 : 0.11;
+  ctx.globalAlpha = note.skin === "tibet-snow" ? 0.14 : 0.11;
   ctx.fillStyle = theme.accent;
   ctx.beginPath();
   ctx.moveTo(width - 260, height);

@@ -28,8 +28,8 @@ import { getTodoStats, sortCompletedTodosToBottom } from "../lib/markdown";
 import { InkFontStyle, Note, NoteUpdatePayload, Reminder } from "../types";
 import {
   CeladonSmokeDecorations,
+  TibetSnowDecorations,
   VermilionSeal,
-  WarmTeaDecorations,
 } from "./InkDecorations";
 import { LockOverlay } from "./LockOverlay";
 import { NoteEditor } from "./NoteEditor";
@@ -91,7 +91,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
   const saveTimerRef = useRef<number | null>(null);
   const isCeladon = note.skin === "classic-paper";
-  const isWarmTea = note.skin === "warm-tea";
+  const isTibetSnow = note.skin === "tibet-snow";
   const pinSealText = (sealChar || "钉").trim().slice(0, 1) || "钉";
 
   const todoStats = useMemo(() => getTodoStats(content), [content]);
@@ -275,8 +275,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           watermark={note.celadon_watermark || "smoke"}
         />
       )}
-      {isWarmTea && (
-        <WarmTeaDecorations
+      {isTibetSnow && (
+        <TibetSnowDecorations
           variant={note.ink_variant}
           watermark={note.ink_watermark}
         />

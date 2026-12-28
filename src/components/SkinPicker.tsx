@@ -45,11 +45,11 @@ const SKINS: { id: SkinId; name: string; desc: string; swatch: string; border: s
     border: "#475569",
   },
   {
-    id: "warm-tea",
-    name: "琥珀暖茶",
-    desc: "温润阅读风",
-    swatch: "linear-gradient(135deg, #faf5ee 0%, #ebd8c2 100%)",
-    border: "#be5d2b",
+    id: "tibet-snow",
+    name: "雪域圣山",
+    desc: "西藏雪山风光",
+    swatch: "linear-gradient(135deg, #d7ecf9 0%, #f5fafe 52%, #5a9bc4 100%)",
+    border: "#14729e",
   },
 ];
 
@@ -68,10 +68,17 @@ const CELADON_WATERMARKS: { id: CeladonWatermark; label: string }[] = [
   { id: "none", label: "素青" },
 ];
 
-const TEA_WATERMARKS: { id: InkWatermark; label: string }[] = [
-  { id: "leaf", label: "茶枝" },
-  { id: "cup", label: "热茶" },
-  { id: "none", label: "纯色" },
+const SNOW_MOODS: { id: InkVariant; label: string }[] = [
+  { id: "glacier", label: "圣湖晴雪" },
+  { id: "sunrise", label: "日照金山" },
+  { id: "starry", label: "雪夜星河" },
+];
+
+const SNOW_WATERMARKS: { id: InkWatermark; label: string }[] = [
+  { id: "peaks", label: "南迦雪峰" },
+  { id: "lake", label: "圣湖倒影" },
+  { id: "flags", label: "经幡山口" },
+  { id: "none", label: "素雪" },
 ];
 
 export const SkinPicker: React.FC<SkinPickerProps> = ({
@@ -82,9 +89,16 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
   inkWatermark,
   onChange,
 }) => {
-  const isNightTea = inkVariant === "night" || inkVariant === "songyan";
-  const currentTeaMark =
-    inkWatermark === "cup" || inkWatermark === "none" ? inkWatermark : "leaf";
+  const currentSnowMood: InkVariant =
+    inkVariant === "sunrise"
+      ? "sunrise"
+      : inkVariant === "starry" || inkVariant === "night" || inkVariant === "songyan"
+        ? "starry"
+        : "glacier";
+  const currentSnowMark: InkWatermark =
+    inkWatermark === "lake" || inkWatermark === "flags" || inkWatermark === "none"
+      ? inkWatermark
+      : "peaks";
 
   return (
     <div className="bq-no-drag space-y-3 text-[13px]">
@@ -175,47 +189,47 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
         </div>
       )}
 
-      {skin === "warm-tea" && (
+      {skin === "tibet-snow" && (
         <div className="space-y-2.5">
           <div>
-            <div className="mb-2 font-semibold opacity-80">暖茶明暗</div>
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { id: "day" as InkVariant, label: "日间暖茶", active: !isNightTea },
-                { id: "night" as InkVariant, label: "深夜拿铁", active: isNightTea },
-              ].map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => onChange({ ink_variant: v.id })}
-                  className="rounded-md border px-2.5 py-1.5 text-center text-xs font-medium transition cursor-pointer"
-                  style={{
-                    borderColor: v.active ? "var(--bq-accent)" : "var(--bq-border)",
-                    background: v.active ? "var(--bq-accent-soft)" : "var(--bq-surface)",
-                  }}
-                >
-                  {v.label}
-                </button>
-              ))}
+            <div className="mb-2 font-semibold opacity-80">高原天色</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {SNOW_MOODS.map((v) => {
+                const active = currentSnowMood === v.id;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => onChange({ ink_variant: v.id })}
+                    className="rounded-md border px-2 py-1.5 text-center text-xs font-medium transition cursor-pointer"
+                    style={{
+                      borderColor: active ? "var(--bq-accent)" : "var(--bq-border)",
+                      background: active ? "var(--bq-accent-soft)" : "var(--bq-surface)",
+                    }}
+                  >
+                    {v.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div>
-            <div className="mb-2 font-semibold opacity-80">边角点缀</div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {TEA_WATERMARKS.map((w) => (
+            <div className="mb-2 font-semibold opacity-80">雪山风光意象</div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {SNOW_WATERMARKS.map((w) => (
                 <button
                   key={w.id}
                   type="button"
                   onClick={() => onChange({ ink_watermark: w.id })}
-                  className="rounded-md border px-2 py-1.5 text-center text-xs font-medium transition cursor-pointer"
+                  className="rounded-md border px-1.5 py-1.5 text-center text-xs font-medium transition cursor-pointer"
                   style={{
                     borderColor:
-                      currentTeaMark === w.id
+                      currentSnowMark === w.id
                         ? "var(--bq-accent)"
                         : "var(--bq-border)",
                     background:
-                      currentTeaMark === w.id
+                      currentSnowMark === w.id
                         ? "var(--bq-accent-soft)"
                         : "var(--bq-surface)",
                   }}

@@ -101,7 +101,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let open_hub = MenuItem::with_id(app, "open_hub", "打开管理中心 / 全局搜索", true, None::<&str>)?;
     let quick_cap = MenuItem::with_id(app, "quick_cap", "快速记一条 (Quick Capture)", true, None::<&str>)?;
     let new_celadon = MenuItem::with_id(app, "new_celadon", "新建青瓦炊烟便签", true, None::<&str>)?;
-    let new_tea = MenuItem::with_id(app, "new_tea", "新建琥珀暖茶便签", true, None::<&str>)?;
+    let new_snow = MenuItem::with_id(app, "new_snow", "新建雪域圣山便签", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let arrange_right = MenuItem::with_id(app, "arrange_right", "一键整理：靠右平铺便签", true, None::<&str>)?;
     let arrange_grid = MenuItem::with_id(app, "arrange_grid", "一键整理：网格平铺便签", true, None::<&str>)?;
@@ -119,7 +119,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             &open_hub,
             &quick_cap,
             &new_celadon,
-            &new_tea,
+            &new_snow,
             &sep1,
             &arrange_right,
             &arrange_grid,
@@ -135,7 +135,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("BQ 便携便签 v0.3.2")
+        .tooltip("BQ 便携便签 v0.3.3")
         .on_menu_event(|app_handle, event| {
             let state = app_handle.state::<AppState>();
             match event.id.as_ref() {
@@ -154,9 +154,9 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                "new_tea" => {
+                "new_snow" => {
                     if let Ok(mut guard) = state.storage.lock() {
-                        if let Ok(note) = guard.create_note(Some(SkinId::WarmTea), None, None) {
+                        if let Ok(note) = guard.create_note(Some(SkinId::TibetSnow), None, None) {
                             drop(guard);
                             let _ = open_or_focus_note_window(app_handle, &note);
                             let _ = app_handle.emit("bq://notes-changed", ());

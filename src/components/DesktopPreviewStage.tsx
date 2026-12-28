@@ -143,7 +143,7 @@ export const DesktopPreviewStage: React.FC = () => {
           <span className="rounded bg-[#1d7569] px-1.5 py-0.5 font-serif font-bold text-[#f5fbf8]">
             {config?.seal_char || "笺"}
           </span>
-          <span className="font-semibold">BQ v0.3.2 便携便签 · 桌面预览工作台</span>
+          <span className="font-semibold">BQ v0.3.3 便携便签 · 桌面预览工作台</span>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -165,11 +165,11 @@ export const DesktopPreviewStage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => void handleCreate("warm-tea")}
-            className="flex items-center gap-1 rounded-md bg-[#be5d2b] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#cf6a36] cursor-pointer"
+            onClick={() => void handleCreate("tibet-snow")}
+            className="flex items-center gap-1 rounded-md bg-[#14729e] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1a87b8] cursor-pointer"
           >
             <Plus size={12} />
-            琥珀暖茶
+            雪域圣山
           </button>
           <button
             type="button"

@@ -55,7 +55,7 @@ export const PomodoroBar: React.FC<PomodoroBarProps> = ({ skin, onClose }) => {
   const mins = String(Math.floor(leftSec / 60)).padStart(2, "0");
   const secs = String(leftSec % 60).padStart(2, "0");
   const progress = totalSec > 0 ? ((totalSec - leftSec) / totalSec) * 100 : 0;
-  const isTea = skin === "warm-tea";
+  const isSnow = skin === "tibet-snow";
 
   return (
     <div
@@ -75,11 +75,11 @@ export const PomodoroBar: React.FC<PomodoroBarProps> = ({ skin, onClose }) => {
           </span>
           <span className="text-[11px] opacity-70">
             {leftSec === 0
-              ? isTea
-                ? "一盏茶毕 · 专注完成"
+              ? isSnow
+                ? "雪峰清钟 · 专注完成"
                 : "计时完成！"
-              : isTea
-                ? "品茶专注"
+              : isSnow
+                ? "静心专注"
                 : "专注计时"}
           </span>
         </div>

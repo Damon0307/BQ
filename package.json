@@ -1,8 +1,8 @@
 {
   "name": "bq-notes",
   "private": true,
-  "version": "0.3.2",
-  "description": "BQ - Windows Portable Sticky Notes with Celadon Smoke & Warm Tea themes",
+  "version": "0.3.3",
+  "description": "BQ - Windows Portable Sticky Notes with Celadon Smoke & Tibet Snow Mountain themes",
   "type": "module",
   "scripts": {
     "dev": "vite",

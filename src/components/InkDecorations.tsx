@@ -21,76 +21,225 @@ export const VermilionSeal: React.FC<{
 );
 
 /**
- * Lightweight pure vector SVG corner accent for Warm Tea (琥珀暖茶) skin.
+ * Pure vector Tibetan Snow Mountain landscape scenery (雪域圣山):
+ * - peaks (南迦雪峰): layered Himalayan ridges + snow-capped sunlit facets + plateau cloud mist
+ * - lake  (圣湖倒影): twin snow peaks mirrored over a tranquil turquoise sacred lake
+ * - flags (经幡山口): high mountain pass snow ridge with subtle 5-color Tibetan prayer flags
+ * - none  (素雪): clean snow-sky backdrop
  * Zero SVG filters — butter-smooth on Windows transparent WebView2.
  */
-export const WarmTeaDecorations: React.FC<{
+export const TibetSnowDecorations: React.FC<{
   variant?: string;
   watermark?: string;
-}> = ({ variant = "day", watermark = "leaf" }) => {
+}> = ({ variant = "glacier", watermark = "peaks" }) => {
   if (watermark === "none") return null;
-  const isNight = variant === "night" || variant === "songyan";
-  const stroke = isNight ? "#e09a6c" : "#9c562c";
-  const soft = isNight ? "#c27d52" : "#c78556";
+  const isStarry = variant === "starry" || variant === "night" || variant === "songyan";
+  const isSunrise = variant === "sunrise";
+
+  const farRidge = isStarry ? "#3b5678" : isSunrise ? "#909cb4" : "#8db7d6";
+  const midRidge = isStarry ? "#2c4666" : isSunrise ? "#65748e" : "#568cb5";
+  const nearRidge = isStarry ? "#1e334f" : isSunrise ? "#4b5a73" : "#346a94";
+  const snowCap = isStarry ? "#dbeeff" : isSunrise ? "#f7c288" : "#ffffff";
+  const snowHighlight = isStarry ? "#a8d2f4" : isSunrise ? "#ffe3c2" : "#eaf6ff";
+  const lakeColor = isStarry ? "#35668c" : isSunrise ? "#688eb0" : "#4497bf";
+  const cloudColor = isStarry ? "#9cc3e6" : isSunrise ? "#f5d7b8" : "#ffffff";
 
   return (
     <div
       className="pointer-events-none absolute inset-0 overflow-hidden select-none"
       aria-hidden="true"
     >
-      {watermark === "cup" ? (
+      {/* Subtle high-altitude starlight in Snow Night mode */}
+      {isStarry && (
         <svg
-          className="absolute right-1 bottom-1 h-36 w-44"
-          style={{ opacity: isNight ? 0.14 : 0.11 }}
-          viewBox="0 0 180 150"
+          className="absolute top-12 right-4 h-24 w-48"
+          style={{ opacity: 0.45 }}
+          viewBox="0 0 200 100"
           fill="none"
         >
-          {/* Rising warm tea aroma */}
+          <circle cx="32" cy="18" r="1.2" fill="#e6f4ff" />
+          <circle cx="76" cy="28" r="0.9" fill="#b9dff8" />
+          <circle cx="118" cy="14" r="1.5" fill="#ffffff" />
+          <circle cx="154" cy="34" r="1.1" fill="#d8efff" />
+          <circle cx="178" cy="16" r="0.9" fill="#b9dff8" />
+          <circle cx="94" cy="48" r="0.8" fill="#d8efff" />
+          <circle cx="142" cy="60" r="1" fill="#e6f4ff" />
+        </svg>
+      )}
+
+      {watermark === "lake" ? (
+        <svg
+          className="absolute right-0 bottom-0 h-44 w-full max-w-[440px]"
+          style={{ opacity: isStarry ? 0.34 : 0.24 }}
+          viewBox="0 0 420 180"
+          fill="none"
+          preserveAspectRatio="xMaxYMax slice"
+        >
+          {/* Soaring plateau birds */}
           <path
-            d="M84 62 C80 48 92 42 88 28 M104 60 C100 46 112 38 108 22 M122 64 C118 52 128 46 125 34"
-            stroke={soft}
-            strokeWidth="3"
+            d="M226 42 Q232 37 238 41 Q244 37 250 42 M258 54 Q262 50 267 53 Q272 50 276 54"
+            stroke={nearRidge}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            opacity="0.7"
+          />
+          {/* Distant plateau ridge */}
+          <path
+            d="M30 124 L112 78 L168 102 L238 56 L304 94 L358 44 L420 96 L420 124 Z"
+            fill={farRidge}
+            opacity="0.65"
+          />
+          {/* Main twin Tibetan snow peaks */}
+          <path
+            d="M95 124 L196 52 L262 104 L334 36 L420 112 L420 124 Z"
+            fill={midRidge}
+          />
+          {/* Crisp sunlit snow caps */}
+          <path
+            d="M196 52 L173 74 L188 70 L196 79 L208 69 L219 75 Z"
+            fill={snowCap}
+          />
+          <path
+            d="M334 36 L306 67 L322 62 L334 74 L348 61 L364 68 Z"
+            fill={snowCap}
+          />
+          <path
+            d="M334 36 L348 61 L364 68 L352 51 Z"
+            fill={snowHighlight}
+            opacity="0.75"
+          />
+          {/* Sacred turquoise lake & mirrored mountain reflection */}
+          <rect x="0" y="124" width="420" height="56" fill={lakeColor} opacity="0.32" />
+          <path
+            d="M115 124 L196 164 L262 136 L334 172 L410 124 Z"
+            fill={midRidge}
+            opacity="0.28"
+          />
+          <path
+            d="M138 136 H244 M276 144 H386 M182 156 H328 M94 166 H210"
+            stroke={snowHighlight}
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            opacity="0.6"
+          />
+        </svg>
+      ) : watermark === "flags" ? (
+        <svg
+          className="absolute right-0 bottom-0 h-44 w-full max-w-[440px]"
+          style={{ opacity: isStarry ? 0.36 : 0.25 }}
+          viewBox="0 0 420 180"
+          fill="none"
+          preserveAspectRatio="xMaxYMax slice"
+        >
+          {/* Distant snow mountain range */}
+          <path
+            d="M20 180 L118 112 L182 142 L266 66 L334 118 L384 82 L420 114 L420 180 Z"
+            fill={farRidge}
+            opacity="0.65"
+          />
+          <path
+            d="M136 180 L254 74 L338 148 L392 98 L420 124 L420 180 Z"
+            fill={midRidge}
+          />
+          <path
+            d="M254 74 L228 102 L244 97 L255 109 L268 96 L282 103 Z"
+            fill={snowCap}
+          />
+          <path
+            d="M392 98 L374 116 L387 112 L396 120 L408 112 Z"
+            fill={snowCap}
+          />
+          {/* Mountain pass pole & diagonal Lungta prayer flag line */}
+          <line
+            x1="404"
+            y1="52"
+            x2="404"
+            y2="180"
+            stroke={nearRidge}
+            strokeWidth="2.5"
             strokeLinecap="round"
           />
-          {/* Minimal tea cup silhouette */}
           <path
-            d="M64 74 H140 V106 C140 124 124 134 102 134 C80 134 64 124 64 106 Z"
-            fill={stroke}
+            d="M148 168 Q276 112 404 60"
+            stroke={nearRidge}
+            strokeWidth="1.3"
+            opacity="0.85"
           />
-          <path
-            d="M140 84 H152 C160 84 164 90 164 98 C164 106 160 112 152 112 H140"
-            stroke={stroke}
-            strokeWidth="5"
-            strokeLinecap="round"
-          />
-          <ellipse cx="102" cy="138" rx="48" ry="5" fill={soft} opacity="0.6" />
+          {/* Subtle 5-color Tibetan prayer flags (Blue, White, Red, Green, Yellow) */}
+          {[
+            { x: 186, y: 151, color: "#2b78b8" },
+            { x: 208, y: 141, color: "#f8fafc" },
+            { x: 230, y: 132, color: "#cf4a3e" },
+            { x: 252, y: 122, color: "#2f8f5b" },
+            { x: 274, y: 113, color: "#e2a832" },
+            { x: 296, y: 103, color: "#2b78b8" },
+            { x: 318, y: 94, color: "#f8fafc" },
+            { x: 340, y: 85, color: "#cf4a3e" },
+            { x: 362, y: 76, color: "#2f8f5b" },
+            { x: 382, y: 68, color: "#e2a832" },
+          ].map((f, i) => (
+            <polygon
+              key={i}
+              points={`${f.x},${f.y} ${f.x + 15},${f.y - 6} ${f.x + 17},${f.y + 8} ${f.x + 2},${f.y + 13}`}
+              fill={f.color}
+              opacity={isStarry ? 0.85 : 0.9}
+            />
+          ))}
         </svg>
       ) : (
+        /* Default: 南迦雪峰 (Majestic Layered Tibetan Snow Peaks) */
         <svg
-          className="absolute right-0 bottom-0 h-40 w-44"
-          style={{ opacity: isNight ? 0.14 : 0.12 }}
-          viewBox="0 0 180 160"
+          className="absolute right-0 bottom-0 h-44 w-full max-w-[460px]"
+          style={{ opacity: isStarry ? 0.36 : 0.25 }}
+          viewBox="0 0 460 180"
           fill="none"
+          preserveAspectRatio="xMaxYMax slice"
         >
-          {/* Minimal botanical tea twig */}
+          {/* Plateau sunrise halo in 日照金山 mode */}
+          {isSunrise && (
+            <circle cx="318" cy="48" r="34" fill="#f6b36b" opacity="0.32" />
+          )}
+          {/* Far misty Himalayan skyline */}
           <path
-            d="M172 156 Q142 120 114 82 Q96 58 76 34"
-            stroke={stroke}
-            strokeWidth="3"
+            d="M0 180 L74 128 L138 148 L212 96 L282 132 L352 74 L416 118 L460 92 L460 180 Z"
+            fill={farRidge}
+            opacity="0.55"
+          />
+          {/* Mid snow ridge */}
+          <path
+            d="M68 180 L176 96 L244 140 L328 46 L406 122 L460 88 L460 180 Z"
+            fill={midRidge}
+            opacity="0.82"
+          />
+          {/* Sunlit crisp snow facets on main summit (Namcha Barwa / Kailash) */}
+          <path
+            d="M328 46 L292 92 L314 84 L329 100 L347 82 L366 94 Z"
+            fill={snowCap}
+          />
+          <path
+            d="M328 46 L347 82 L366 94 L350 67 Z"
+            fill={snowHighlight}
+            opacity="0.8"
+          />
+          {/* Secondary peak snow cap */}
+          <path
+            d="M176 96 L151 122 L166 117 L177 127 L190 116 L202 122 Z"
+            fill={snowCap}
+            opacity="0.92"
+          />
+          {/* Foreground dark alpine foothills */}
+          <path
+            d="M180 180 L268 134 L344 162 L422 118 L460 144 L460 180 Z"
+            fill={nearRidge}
+            opacity="0.72"
+          />
+          {/* Drifting plateau cloud ribbon */}
+          <path
+            d="M110 146 Q188 136 266 146 Q336 154 412 140"
+            stroke={cloudColor}
+            strokeWidth="5"
             strokeLinecap="round"
-          />
-          <path
-            d="M122 92 C98 84 82 94 72 110 C94 112 112 104 122 92 Z"
-            fill={stroke}
-          />
-          <path
-            d="M106 70 C114 48 132 38 150 40 C142 58 126 68 106 70 Z"
-            fill={soft}
-          />
-          <path
-            d="M86 48 C64 46 50 58 44 74 C64 74 78 64 86 48 Z"
-            fill={soft}
-            opacity="0.85"
+            opacity="0.55"
           />
         </svg>
       )}

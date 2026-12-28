@@ -3,7 +3,7 @@
    1. classic-paper  (青瓦炊烟 · 默认 — 5 crisp celadon & countryside tones)
    2. minimal-light  (极简雾白 — clean modern Win11 light)
    3. midnight-dark  (暗夜护眼 — low-glare charcoal)
-   4. warm-tea       (琥珀暖茶 — editorial warm cream day / espresso latte night)
+   4. tibet-snow     (雪域圣山 — 圣湖晴雪 / 日照金山 / 雪夜星河)
    ========================================================================== */
 
 .bq-skin {
@@ -129,43 +129,65 @@
   --bq-scrollbar-hover: rgba(255, 255, 255, 0.34);
 }
 
-/* ---- 4. Warm Tea (琥珀暖茶 · 日间暖茶 / 深夜拿铁) ---- */
-.bq-skin[data-skin="warm-tea"] {
-  --bq-bg: #faf5ee;
-  --bq-bg-header: #f1e6d8;
-  --bq-surface: rgba(255, 253, 249, 0.78);
-  --bq-border: rgba(164, 108, 62, 0.25);
-  --bq-text: #241b13;
-  --bq-text-muted: #705844;
-  --bq-accent: #be5d2b;
-  --bq-accent-soft: rgba(190, 93, 43, 0.12);
-  --bq-danger: #c0392b;
-  --bq-code-bg: rgba(138, 86, 46, 0.08);
-  --bq-shadow: 0 12px 32px rgba(48, 28, 12, 0.14), 0 2px 6px rgba(48, 28, 12, 0.07);
-  --bq-scrollbar: rgba(130, 88, 54, 0.25);
-  --bq-scrollbar-hover: rgba(130, 88, 54, 0.45);
-  --bq-seal-bg: #be5d2b;
-  --bq-seal-fg: #fffaf3;
+/* ---- 4. Tibet Snow Mountain (雪域圣山 · 圣湖晴雪 / 日照金山 / 雪夜星河) ---- */
+.bq-skin[data-skin="tibet-snow"] {
+  --bq-bg: #f1f7fc;
+  --bq-bg-header: #dfeef8;
+  --bq-surface: rgba(255, 255, 255, 0.78);
+  --bq-border: rgba(20, 114, 158, 0.24);
+  --bq-text: #122334;
+  --bq-text-muted: #4b677f;
+  --bq-accent: #14729e;
+  --bq-accent-soft: rgba(20, 114, 158, 0.12);
+  --bq-danger: #c43c35;
+  --bq-code-bg: rgba(20, 92, 130, 0.075);
+  --bq-shadow: 0 12px 32px rgba(15, 45, 72, 0.14), 0 2px 6px rgba(15, 45, 72, 0.07);
+  --bq-scrollbar: rgba(45, 96, 132, 0.25);
+  --bq-scrollbar-hover: rgba(45, 96, 132, 0.45);
+  --bq-seal-bg: #14729e;
+  --bq-seal-fg: #f4fbff;
   background-image:
-    radial-gradient(ellipse at 12% 8%, rgba(255, 255, 255, 0.65) 0%, transparent 55%),
-    radial-gradient(ellipse at 90% 92%, rgba(214, 175, 136, 0.18) 0%, transparent 60%);
+    linear-gradient(180deg, rgba(214, 236, 252, 0.55) 0%, rgba(244, 249, 253, 0.15) 45%, rgba(205, 228, 246, 0.28) 100%);
 }
 
-.bq-skin[data-skin="warm-tea"][data-ink-variant="night"],
-.bq-skin[data-skin="warm-tea"][data-ink-variant="songyan"] {
-  --bq-bg: #231d19;
-  --bq-bg-header: #2d2520;
-  --bq-surface: rgba(255, 244, 232, 0.055);
-  --bq-border: rgba(224, 192, 160, 0.16);
-  --bq-text: #efe6dc;
-  --bq-text-muted: #b09c8a;
-  --bq-accent: #e0824f;
-  --bq-accent-soft: rgba(224, 130, 79, 0.16);
-  --bq-code-bg: rgba(255, 240, 224, 0.075);
-  --bq-shadow: 0 16px 38px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
-  --bq-seal-bg: #d46d3b;
-  --bq-seal-fg: #fff8f0;
-  background-image: none;
+/* 日照金山 (Golden Sunrise Alpenglow on Snow Peaks) */
+.bq-skin[data-skin="tibet-snow"][data-ink-variant="sunrise"] {
+  --bq-bg: #f8f7f5;
+  --bq-bg-header: #f1e9df;
+  --bq-surface: rgba(255, 255, 255, 0.82);
+  --bq-border: rgba(182, 108, 52, 0.24);
+  --bq-text: #19222d;
+  --bq-text-muted: #5c6674;
+  --bq-accent: #c46628;
+  --bq-accent-soft: rgba(196, 102, 40, 0.12);
+  --bq-code-bg: rgba(164, 96, 48, 0.075);
+  --bq-seal-bg: #c46628;
+  --bq-seal-fg: #fffaf4;
+  background-image:
+    linear-gradient(180deg, rgba(249, 224, 198, 0.48) 0%, rgba(250, 249, 247, 0.2) 44%, rgba(220, 232, 245, 0.34) 100%);
+}
+
+/* 雪夜星河 (High-Altitude Starry Snow Night) */
+.bq-skin[data-skin="tibet-snow"][data-ink-variant="starry"],
+.bq-skin[data-skin="tibet-snow"][data-ink-variant="night"],
+.bq-skin[data-skin="tibet-snow"][data-ink-variant="songyan"] {
+  --bq-bg: #161f2d;
+  --bq-bg-header: #1e2a3d;
+  --bq-surface: rgba(232, 244, 255, 0.06);
+  --bq-border: rgba(132, 190, 232, 0.18);
+  --bq-text: #e9f2fb;
+  --bq-text-muted: #98b2cc;
+  --bq-accent: #5db6e5;
+  --bq-accent-soft: rgba(93, 182, 229, 0.16);
+  --bq-danger: #f87171;
+  --bq-code-bg: rgba(160, 208, 244, 0.085);
+  --bq-shadow: 0 16px 38px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
+  --bq-scrollbar: rgba(154, 196, 228, 0.22);
+  --bq-scrollbar-hover: rgba(154, 196, 228, 0.4);
+  --bq-seal-bg: #3b96c9;
+  --bq-seal-fg: #f4fbff;
+  background-image:
+    linear-gradient(180deg, rgba(16, 28, 46, 0.85) 0%, rgba(24, 37, 56, 0.35) 58%, rgba(36, 56, 82, 0.45) 100%);
 }
 
 /* Optional reading font style preference */
