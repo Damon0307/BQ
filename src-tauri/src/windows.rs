@@ -403,7 +403,7 @@ pub fn switch_desktop_workspace(
         let mut cfg = guard.load_config();
         cfg.active_workspace = workspace.to_string();
         let _ = guard.save_config(&cfg);
-        guard.list_notes(false)?
+        guard.desktop_candidates(false)?
     };
 
     let mut shown = 0usize;

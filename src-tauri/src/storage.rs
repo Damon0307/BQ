@@ -147,7 +147,7 @@ impl StorageEngine {
         };
 
         engine.sync_from_disk()?;
-        engine.seed_welcome_notes_if_empty()?;
+        engine.initialize_desktop_state()?;
         engine.migrate_legacy_small_font_once();
         Ok(engine)
     }
@@ -268,6 +268,47 @@ impl StorageEngine {
         Ok(synced)
     }
 
+    // Desktop visibility is independent of note content, pinning and the recycle bin.
+    fn initialize_desktop_state(&mut self) -> Result<(), String> {
+        let initialized: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='closed_desktop_notes')",
+            [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if initialized { return Ok(()); }
+
+        // Seed once only. Never repopulate an existing portable folder after a user empties it.
+        if !self.paths.config_path.exists() {
+            self.seed_welcome_notes_if_empty()?;
+        }
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute_batch(
+            "CREATE TABLE closed_desktop_notes (note_id TEXT PRIMARY KEY);
+             INSERT INTO closed_desktop_notes(note_id)
+             SELECT id FROM notes_meta WHERE
+               (title='青瓦炊烟 · 欢迎使用 BQ' AND (instr(tags_json,'欢迎')>0 OR instr(content,'远山淡影')>0))
+               OR (title='雪域圣山 · 今日待办' AND instr(content,'圣湖如镜')>0)
+               OR (title='快捷键与效率速查' AND instr(content,'全局快速捕获条')>0);"
+        ).map_err(|e|e.to_string())?;
+        tx.commit().map_err(|e|e.to_string())
+    }
+
+    pub fn set_desktop_closed(&self, id: &str, closed: bool) -> Result<(),String> {
+        let sql = if closed {
+            "INSERT OR IGNORE INTO closed_desktop_notes(note_id) SELECT id FROM notes_meta WHERE id=?1"
+        } else {
+            "DELETE FROM closed_desktop_notes WHERE note_id=?1"
+        };
+        self.conn.execute(sql,[id]).map(|_|()).map_err(|e|e.to_string())
+    }
+
+    pub fn desktop_candidates(&self, startup: bool) -> Result<Vec<Note>,String> {
+        let mut stmt = self.conn.prepare("SELECT note_id FROM closed_desktop_notes")
+            .map_err(|e|e.to_string())?;
+        let closed = stmt.query_map([],|row|row.get::<_,String>(0)).map_err(|e|e.to_string())?
+            .collect::<Result<std::collections::HashSet<_>,_>>().map_err(|e|e.to_string())?;
+        Ok(self.list_notes(false)?.into_iter()
+            .filter(|n| !n.archived && (!startup || n.pinned) && !closed.contains(&n.id)).collect())
+    }
+
     fn seed_welcome_notes_if_empty(&mut self) -> Result<(), String> {
         let count: i64 = self
             .conn
@@ -290,7 +331,7 @@ impl StorageEngine {
                 ink_watermark: "peaks".into(),
                 workspace: "默认".into(),
                 tags: vec!["欢迎".into(), "青瓦".into()],
-                pinned: true,
+                pinned: false,
                 locked: false,
                 is_unlocked: true,
                 collapsed: false,
@@ -614,6 +655,7 @@ impl StorageEngine {
             }
         }
         self.unlocked_passwords.remove(id);
+        self.set_desktop_closed(id,false)?;
         self.conn
             .execute("DELETE FROM notes_meta WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
@@ -1711,6 +1753,39 @@ impl StorageEngine {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn welcome_and_closed_windows_stay_in_hub() {
+        let dir = tempdir().unwrap();
+        let open = || StorageEngine::open(Some(dir.path().to_path_buf())).unwrap();
+        let mut db = open();
+        assert_eq!(db.list_notes(false).unwrap().len(),3);
+        assert!(db.desktop_candidates(false).unwrap().is_empty());
+        // Reproduce a 0.3.5 database with the original pinned welcome note.
+        let mut welcome = db.list_notes(false).unwrap().into_iter().find(|n|n.title.contains("欢迎使用")).unwrap();
+        welcome.pinned = true;
+        db.write_and_index_note(welcome.clone(),false).unwrap();
+        db.conn.execute_batch("DROP TABLE closed_desktop_notes").unwrap();
+        drop(db);
+        let mut db = open();
+        assert!(db.desktop_candidates(true).unwrap().is_empty());
+        assert!(db.desktop_candidates(false).unwrap().is_empty());
+        assert_eq!(db.get_note(&welcome.id).unwrap().unwrap().content,welcome.content);
+        let mut personal = db.create_note(None, Some("我的记录".into()),Some("保留正文".into())).unwrap();
+        personal.pinned = true;
+        db.write_and_index_note(personal.clone(),false).unwrap();
+        assert_eq!(db.desktop_candidates(true).unwrap().len(),1);
+        db.set_desktop_closed(&personal.id,true).unwrap();
+        drop(db);
+        let mut db = open();
+        assert!(db.desktop_candidates(false).unwrap().is_empty());
+        assert!(db.desktop_candidates(true).unwrap().is_empty());
+        db.set_desktop_closed(&personal.id,false).unwrap();
+        assert_eq!(db.desktop_candidates(true).unwrap()[0].id,personal.id);
+        for note in db.list_notes(false).unwrap() { db.permanent_delete_note(&note.id).unwrap(); }
+        drop(db);
+        assert!(open().list_notes(false).unwrap().is_empty());
+    }
 
     #[test]
     fn hybrid_storage_full_lifecycle() {

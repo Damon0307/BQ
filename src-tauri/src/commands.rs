@@ -136,7 +136,19 @@ pub fn open_note_window(app: AppHandle, state: State<'_, AppState>, id: String) 
         let guard = state.storage.lock().map_err(|e| e.to_string())?;
         guard.get_note(&id)?.ok_or("未找到该便签")?
     };
-    open_or_focus_note_window(&app, &note)
+    open_or_focus_note_window(&app, &note)?;
+    state.storage.lock().map_err(|e|e.to_string())?.set_desktop_closed(&id,false)
+}
+
+#[tauri::command]
+pub async fn dismiss_note_window(window: tauri::WebviewWindow, state: State<'_, AppState>, id: String) -> Result<(),String> {
+    if window.label() != note_window_label(&id) { return Err("窗口与便签不匹配".into()); }
+    {
+        let guard = state.storage.lock().map_err(|e|e.to_string())?;
+        guard.set_desktop_closed(&id,true)?;
+    }
+    // Drafts have already been flushed. Avoid another CloseRequested cycle.
+    window.destroy().map_err(|e|e.to_string())
 }
 
 #[tauri::command]
@@ -581,7 +593,8 @@ pub fn open_note_by_title(
         let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
         guard.find_or_create_by_title(&title)?
     };
-    let _ = open_or_focus_note_window(&app, &note);
+    open_or_focus_note_window(&app, &note)?;
+    state.storage.lock().map_err(|e|e.to_string())?.set_desktop_closed(&note.id,false)?;
     let _ = app.emit("bq://notes-changed", ());
     Ok(note)
 }

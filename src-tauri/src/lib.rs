@@ -252,13 +252,11 @@ pub fn run() {
             reminder::spawn_reminder_scheduler(handle.clone(), Arc::clone(&storage_arc));
             clipboard::spawn_clipboard_monitor(handle.clone(), Arc::clone(&storage_arc));
 
-            // Restore pinned desktop notes on startup
-            if let Ok(guard) = storage_arc.lock() {
-                if let Ok(notes) = guard.list_notes(false) {
-                    for note in notes.into_iter().filter(|n| n.pinned && !n.archived) {
-                        let _ = open_or_focus_note_window(&handle, &note);
-                    }
-                }
+            // Release the DB lock before creating WebViews.
+            let restore = storage_arc.lock().ok()
+                .and_then(|guard| guard.desktop_candidates(true).ok()).unwrap_or_default();
+            for note in restore {
+                let _ = open_or_focus_note_window(&handle, &note);
             }
 
             Ok(())
@@ -276,6 +274,7 @@ pub fn run() {
             commands::empty_trash,
             commands::search_notes,
             commands::open_note_window,
+            commands::dismiss_note_window,
             commands::open_hub_window,
             commands::open_clipboard_panel,
             commands::dock_note_window,

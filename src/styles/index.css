@@ -62,3 +62,19 @@ body,
 .bq-no-drag {
   -webkit-app-region: no-drag;
 }
+
+/* Desktop chrome is not a document. Opt in only actual editable/readable text. */
+#root, button, [role="button"], select, input::placeholder, textarea::placeholder {
+  -webkit-user-select: none;
+  user-select: none;
+}
+input, textarea, [contenteditable="true"], .bq-markdown {
+  -webkit-user-select: text;
+  user-select: text;
+}
+button, [role="button"], input, textarea, select {
+  -webkit-app-region: no-drag;
+}
+button svg {
+  pointer-events: none;
+}

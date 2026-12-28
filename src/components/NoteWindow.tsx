@@ -21,6 +21,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isTauriRuntime } from "../lib/api";
 import { renderNoteCardPngDataUrl } from "../lib/exportCard";
@@ -89,6 +90,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const [lockModal, setLockModal] = useState<"set-lock" | "remove-lock" | null>(null);
   const [dockPeeking, setDockPeeking] = useState(false);
 
+  const closing = useRef(false);
+  const [windowError, setWindowError] = useState("");
   const saveTimerRef = useRef<number | null>(null);
   const draft = useRef<{title:string; content:string} | null>(null);
   const saving = useRef<Promise<void> | null>(null);
@@ -141,13 +144,13 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         if (saving.current) { await saving.current; continue; }
         const patch = draft.current!;
         saving.current = commitUpdate(patch).then(() => {
-          if (draft.current === patch) draft.current = null;
+          if (draft.current === patch) { draft.current = null; setWindowError(""); }
         }).finally(() => { saving.current = null; });
         await saving.current;
       }
       return true;
     } catch {
-      setExportedHint("保存失败，已保留草稿，请检查目录权限");
+      setWindowError("保存失败，草稿仍在。请检查目录写入权限后重试。");
       return false;
     }
   };
@@ -157,12 +160,31 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     saveTimerRef.current = window.setTimeout(() => void flush(), 420);
   };
 
+  const closeNote = async () => {
+    if (closing.current) return;
+    closing.current = true;
+    try {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      if (!(await flush())) return;
+      if (isStandaloneWindow && isTauriRuntime()) {
+        await invoke("dismiss_note_window", { id: note.id });
+      } else {
+        onClosePreview?.();
+      }
+    } catch {
+      setWindowError("窗口未能关闭，请重试。便签仍保留在管理中心。");
+    } finally {
+      closing.current = false;
+    }
+  };
+
   useEffect(() => {
     const save = () => { void flush(); };
     window.addEventListener("blur",save);
     const off = isStandaloneWindow && isTauriRuntime()
-      ? getCurrentWindow().onCloseRequested(async event => {
-          if ((draft.current || saving.current) && !(await flush())) event.preventDefault();
+      ? getCurrentWindow().onCloseRequested(event => {
+          event.preventDefault();
+          void closeNote();
         }) : null;
     return () => {
       window.removeEventListener("blur",save);
@@ -181,7 +203,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   };
 
   const handleHeaderMouseDown = async (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest(".bq-no-drag")) return;
+    if (e.button !== 0 || (e.target as Element).closest(".bq-no-drag, button, input")) return;
     if (isStandaloneWindow && isTauriRuntime()) {
       try {
         await getCurrentWindow().startDragging();
@@ -276,15 +298,6 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     onOpenLinkedNote?.(target);
   };
 
-  const handleClose = async () => {
-    if (!(await flush())) return;
-    if (isStandaloneWindow && isTauriRuntime()) {
-      await getCurrentWindow().close();
-    } else {
-      onClosePreview?.();
-    }
-  };
-
   const handleDelete = async () => {
     if (!(await flush())) return;
     await api.softDeleteNote(note.id);
@@ -328,7 +341,9 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           borderBottom: "1px solid var(--bq-border)",
         }}
         onMouseDown={handleHeaderMouseDown}
-        onDoubleClick={handleToggleCollapse}
+        onDoubleClick={e => {
+          if (!(e.target as Element).closest(".bq-no-drag, button, input")) handleToggleCollapse();
+        }}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {note.pinned && pinSealText !== "钉" ? (
@@ -440,14 +455,17 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
           <button
             type="button"
-            onClick={handleClose}
+            aria-label="关闭桌面便签"
+            onClick={() => void closeNote()}
             title="关闭桌面窗口（保留在管理中心）"
-            className="rounded p-1.5 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+            className="bq-no-drag grid h-8 w-8 cursor-pointer place-items-center rounded-md hover:bg-black/10"
           >
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
       </header>
+
+      {windowError && <div role="alert" className="relative z-40 shrink-0 bg-amber-100 px-3 py-1 text-xs text-amber-950">{windowError}</div>}
 
       {/* Click-outside dismiss layer for popovers */}
       {(showSkinPicker || showReminder) && !note.collapsed && (
