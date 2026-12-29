@@ -9,6 +9,7 @@ pub struct PortablePaths {
     pub data_dir: PathBuf,
     pub notes_dir: PathBuf,
     pub trash_dir: PathBuf,
+    pub drafts_dir: PathBuf,
     pub assets_dir: PathBuf,
     pub backups_dir: PathBuf,
     pub exports_dir: PathBuf,
@@ -43,6 +44,7 @@ impl PortablePaths {
         let data_dir = root.join("data");
         let notes_dir = data_dir.join("notes");
         let trash_dir = data_dir.join("trash");
+        let drafts_dir = data_dir.join("drafts");
         let assets_dir = data_dir.join("assets");
         let backups_dir = data_dir.join("backups");
         let exports_dir = data_dir.join("exports");
@@ -54,6 +56,7 @@ impl PortablePaths {
             &data_dir,
             &notes_dir,
             &trash_dir,
+            &drafts_dir,
             &assets_dir,
             &backups_dir,
             &exports_dir,
@@ -68,6 +71,7 @@ impl PortablePaths {
             data_dir,
             notes_dir,
             trash_dir,
+            drafts_dir,
             assets_dir,
             backups_dir,
             exports_dir,

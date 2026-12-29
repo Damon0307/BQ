@@ -4,8 +4,9 @@ use crate::markdown::{
     serialize_note_markdown, toggle_todo_line,
 };
 use crate::models::{
-    AppConfig, BackupInfo, ClipboardItem, Note, NoteBounds, NoteRevision, NoteUpdatePayload,
-    PriceAlert, PriceAlertLog, PriceAlertPayload, Reminder, SkinId, TodoItem, WatchStock,
+    AppConfig, BackupInfo, ClipboardItem, HubWindowState, Note, NoteBounds, NoteRevision,
+    NoteUpdatePayload, PriceAlert, PriceAlertLog, PriceAlertPayload, RecoveryDraft, Reminder,
+    SkinId, TodoItem, WatchStock,
 };
 use crate::portable::PortablePaths;
 use chrono::{DateTime, Datelike, Duration, Utc};
@@ -290,6 +291,20 @@ impl StorageEngine {
             serde_json::to_string_pretty(cfg).map_err(|e| format!("Config serialize error: {e}"))?;
         Self::atomic_write_text(&self.paths.config_path, &json)?;
         Ok(self.load_config())
+    }
+
+    pub fn update_hub_window_state(&self, state: HubWindowState) -> Result<HubWindowState, String> {
+        if !state.x.is_finite()
+            || !state.y.is_finite()
+            || !state.w.is_finite()
+            || !state.h.is_finite()
+        {
+            return Err("窗口坐标无效".into());
+        }
+        let mut cfg = self.load_config();
+        cfg.hub_window = Some(state.clone());
+        self.save_config(&cfg)?;
+        Ok(state)
     }
 
     /// Scans `./data/notes/` and `./data/trash/` to ingest externally added or edited `.md` files.
@@ -691,7 +706,15 @@ impl StorageEngine {
         note.updated_at = Utc::now().to_rfc3339();
 
         let saved = self.write_and_index_note(note, content_changed)?;
-        Ok(self.present_note(saved))
+        let presented = self.present_note(saved);
+        if presented.locked {
+            let _ = self.clear_recovery_draft(&presented.id);
+        } else if let Ok(Some(draft)) = self.read_raw_recovery_draft(&presented.id) {
+            if draft.title == presented.title && draft.content == presented.content {
+                let _ = self.clear_recovery_draft(&presented.id);
+            }
+        }
+        Ok(presented)
     }
 
     /// Updates every active note's body font size in one click (persists to both .md and SQLite).
@@ -746,6 +769,7 @@ impl StorageEngine {
         let _ = self
             .conn
             .execute("DELETE FROM todos_index WHERE note_id = ?1", params![id]);
+        let _ = self.clear_recovery_draft(id);
         Ok(())
     }
 
@@ -797,6 +821,7 @@ impl StorageEngine {
         tx.commit().map_err(|e| format!("提交删除事务失败: {e}"))?;
         self.unlocked_passwords.remove(id);
         self.unlocked_at.remove(id);
+        let _ = self.clear_recovery_draft(id);
         Ok(())
     }
 
@@ -984,7 +1009,7 @@ impl StorageEngine {
     pub fn restore_revision(&mut self, note_id: &str, revision_id: i64) -> Result<Note, String> {
         let rev = self.list_revisions(note_id)?.into_iter()
             .find(|r| r.id == revision_id && r.note_id == note_id).ok_or("未找到指定的历史版本")?;
-        self.update_note(NoteUpdatePayload {
+        let restored = self.update_note(NoteUpdatePayload {
             id: note_id.to_string(),
             title: Some(rev.title),
             content: Some(rev.content),
@@ -1003,11 +1028,15 @@ impl StorageEngine {
             font_size: None,
             bounds: None,
             archived: None,
-        })
+        })?;
+        let _ = self.clear_recovery_draft(note_id);
+        Ok(restored)
     }
 
     /// Locks a note using Argon2id + AES-256-GCM and immediately writes ciphertext to its `.md` file.
     pub fn lock_note(&mut self, note_id: &str, password: &str) -> Result<Note, String> {
+        // Encrypted notes must never retain plaintext recovery drafts on disk.
+        let _ = self.clear_recovery_draft(note_id);
         let mut note = self
             .get_raw_note(note_id)?
             .ok_or_else(|| format!("Note not found: {note_id}"))?;
@@ -1022,6 +1051,7 @@ impl StorageEngine {
         }
         self.unlocked_passwords.remove(note_id);
         self.unlocked_at.remove(note_id);
+        let _ = self.clear_recovery_draft(note_id);
         Ok(self.present_note(note))
     }
 
@@ -2417,6 +2447,167 @@ impl StorageEngine {
             archived: None,
         })
     }
+
+    // ---- Crash / Uncommitted Draft Recovery (v0.3.12 Batch 1) ----
+
+    fn draft_path_for(&self, note_id: &str) -> Option<PathBuf> {
+        let safe: String = note_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if safe.is_empty() {
+            return None;
+        }
+        Some(self.paths.drafts_dir.join(format!("{safe}.json")))
+    }
+
+    fn read_raw_recovery_draft(&self, note_id: &str) -> Result<Option<RecoveryDraft>, String> {
+        let Some(path) = self.draft_path_for(note_id) else {
+            return Ok(None);
+        };
+        if !path.exists() {
+            return Ok(None);
+        }
+        let raw = fs::read_to_string(&path).map_err(|e| format!("读取恢复草稿失败: {e}"))?;
+        let parsed = serde_json::from_str::<RecoveryDraft>(&raw).ok();
+        if parsed.is_none() {
+            let _ = fs::remove_file(&path);
+        }
+        Ok(parsed)
+    }
+
+    /// Persists an uncommitted recovery draft in `./data/drafts/` without modifying the original `.md` note.
+    /// Hard security rule: encrypted notes (`note.locked`) NEVER leave plaintext drafts on disk.
+    pub fn save_recovery_draft(
+        &self,
+        note_id: &str,
+        title: &str,
+        content: &str,
+    ) -> Result<bool, String> {
+        let Some(note) = self.get_raw_note(note_id)? else {
+            let _ = self.clear_recovery_draft(note_id);
+            return Ok(false);
+        };
+        if note.deleted || note.locked {
+            let _ = self.clear_recovery_draft(note_id);
+            return Ok(false);
+        }
+        if note.title == title && note.content == content {
+            let _ = self.clear_recovery_draft(note_id);
+            return Ok(false);
+        }
+        let Some(path) = self.draft_path_for(note_id) else {
+            return Ok(false);
+        };
+        let draft = RecoveryDraft {
+            note_id: note.id,
+            title: title.to_string(),
+            content: content.to_string(),
+            base_updated_at: note.updated_at,
+            saved_at: Utc::now().to_rfc3339(),
+        };
+        let json = serde_json::to_string_pretty(&draft)
+            .map_err(|e| format!("序列化恢复草稿失败: {e}"))?;
+        Self::atomic_write_text(&path, &json)?;
+        Ok(true)
+    }
+
+    /// Returns a recovery draft ONLY if the target note exists, is not deleted, is not encrypted,
+    /// and the uncommitted draft genuinely differs from the committed note on disk.
+    pub fn get_recovery_draft(&self, note_id: &str) -> Result<Option<RecoveryDraft>, String> {
+        let Some(draft) = self.read_raw_recovery_draft(note_id)? else {
+            return Ok(None);
+        };
+        let Some(note) = self.get_raw_note(note_id)? else {
+            let _ = self.clear_recovery_draft(note_id);
+            return Ok(None);
+        };
+        if note.deleted || note.locked || (draft.title == note.title && draft.content == note.content)
+        {
+            let _ = self.clear_recovery_draft(note_id);
+            return Ok(None);
+        }
+        Ok(Some(draft))
+    }
+
+    pub fn list_recovery_drafts(&self) -> Result<Vec<RecoveryDraft>, String> {
+        let Ok(entries) = fs::read_dir(&self.paths.drafts_dir) else {
+            return Ok(Vec::new());
+        };
+        let mut drafts = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(parsed) = serde_json::from_str::<RecoveryDraft>(&raw) else {
+                let _ = fs::remove_file(&path);
+                continue;
+            };
+            if let Ok(Some(valid)) = self.get_recovery_draft(&parsed.note_id) {
+                drafts.push(valid);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        drafts.sort_by(|a, b| b.saved_at.cmp(&a.saved_at));
+        Ok(drafts)
+    }
+
+    pub fn clear_recovery_draft(&self, note_id: &str) -> Result<(), String> {
+        let Some(path) = self.draft_path_for(note_id) else {
+            return Ok(());
+        };
+        if path.exists() {
+            fs::remove_file(&path).map_err(|e| format!("清理恢复草稿失败: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Saves an uncommitted recovery draft as a brand-new copy note while leaving the original `.md` file untouched.
+    pub fn save_recovery_draft_as_copy(&mut self, note_id: &str) -> Result<Note, String> {
+        let draft = self
+            .get_recovery_draft(note_id)?
+            .ok_or_else(|| "未找到可另存的未提交草稿".to_string())?;
+        let original = self.get_raw_note(note_id)?;
+        let base_title = if draft.title.trim().is_empty() {
+            "无标题便签"
+        } else {
+            draft.title.trim()
+        };
+        let copy_title = format!("{base_title}（恢复副本）");
+        let skin = original.as_ref().map(|n| n.skin.clone());
+        let created = self.create_note(skin, Some(copy_title), Some(draft.content))?;
+        let copy_note = if let Some(orig) = original {
+            self.update_note(NoteUpdatePayload {
+                id: created.id,
+                title: None,
+                content: None,
+                skin: Some(orig.skin),
+                paper_color: Some(orig.paper_color),
+                celadon_watermark: Some(orig.celadon_watermark),
+                ink_variant: Some(orig.ink_variant),
+                ink_watermark: Some(orig.ink_watermark),
+                workspace: Some(orig.workspace),
+                tags: Some(orig.tags),
+                pinned: Some(false),
+                collapsed: None,
+                click_through: None,
+                edge_dock: None,
+                opacity: None,
+                font_size: Some(orig.font_size),
+                bounds: None,
+                archived: None,
+            })?
+        } else {
+            created
+        };
+        let _ = self.clear_recovery_draft(note_id);
+        Ok(copy_note)
+    }
 }
 
 #[cfg(test)]
@@ -2827,5 +3018,228 @@ mod tests {
         engine.save_config(&cfg).unwrap();
         let reloaded = engine.load_config();
         assert_eq!(reloaded.default_font_size, cfg.default_font_size);
+    }
+
+    #[test]
+    fn recovery_draft_survives_restart_and_saves_copy_without_touching_original() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let note_id = {
+            let mut engine = StorageEngine::open(Some(root.clone())).unwrap();
+            let note = engine
+                .create_note(None, Some("周报".into()), Some("已保存原文".into()))
+                .unwrap();
+            let orig_path = Path::new(&note.file_path).to_path_buf();
+            let orig_raw_before = fs::read_to_string(&orig_path).unwrap();
+
+            assert!(engine
+                .save_recovery_draft(&note.id, "周报", "已保存原文\n强制退出前未提交的一段话")
+                .unwrap());
+            // Saving a draft MUST NOT silently overwrite the original .md file.
+            assert_eq!(fs::read_to_string(&orig_path).unwrap(), orig_raw_before);
+            note.id
+        };
+
+        // Simulate restart: reopen StorageEngine on same directory.
+        let mut reopened = StorageEngine::open(Some(root)).unwrap();
+        let drafts = reopened.list_recovery_drafts().unwrap();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].note_id, note_id);
+        assert!(drafts[0].content.contains("强制退出前未提交的一段话"));
+
+        // Save as separate copy -> original .md remains intact and draft is cleared.
+        let copy = reopened.save_recovery_draft_as_copy(&note_id).unwrap();
+        assert!(copy.title.contains("恢复副本"));
+        assert!(copy.content.contains("强制退出前未提交的一段话"));
+        assert_ne!(copy.id, note_id);
+
+        let original_after = reopened.get_note(&note_id).unwrap().unwrap();
+        assert_eq!(original_after.content, "已保存原文");
+        assert!(reopened.list_recovery_drafts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn clean_commit_clears_recovery_draft_so_reopen_shows_none() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let mut engine = StorageEngine::open(Some(root.clone())).unwrap();
+        let note = engine
+            .create_note(None, Some("会议纪要".into()), Some("第一版".into()))
+            .unwrap();
+        assert!(engine
+            .save_recovery_draft(&note.id, "会议纪要", "第二版已提交")
+            .unwrap());
+        assert!(engine.get_recovery_draft(&note.id).unwrap().is_some());
+
+        engine
+            .update_note(NoteUpdatePayload {
+                id: note.id.clone(),
+                title: Some("会议纪要".into()),
+                content: Some("第二版已提交".into()),
+                skin: None,
+                paper_color: None,
+                celadon_watermark: None,
+                ink_variant: None,
+                ink_watermark: None,
+                workspace: None,
+                tags: None,
+                pinned: None,
+                collapsed: None,
+                click_through: None,
+                edge_dock: None,
+                opacity: None,
+                font_size: None,
+                bounds: None,
+                archived: None,
+            })
+            .unwrap();
+
+        assert!(engine.get_recovery_draft(&note.id).unwrap().is_none());
+        drop(engine);
+
+        let reopened = StorageEngine::open(Some(root)).unwrap();
+        assert!(reopened.list_recovery_drafts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn encrypted_note_never_writes_plaintext_recovery_draft() {
+        let tmp = tempdir().unwrap();
+        let mut engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+        let note = engine
+            .create_note(None, Some("私密便签".into()), Some("初始内容".into()))
+            .unwrap();
+
+        // Pre-existing draft before locking must be purged immediately on lock_note.
+        assert!(engine
+            .save_recovery_draft(&note.id, "私密便签", "锁前未提交草稿")
+            .unwrap());
+        assert_eq!(fs::read_dir(&engine.paths.drafts_dir).unwrap().count(), 1);
+
+        engine.lock_note(&note.id, "secret-pass").unwrap();
+        assert_eq!(
+            fs::read_dir(&engine.paths.drafts_dir).unwrap().count(),
+            0,
+            "locking a note must purge any pre-existing plaintext draft"
+        );
+
+        // Even while unlocked in memory, save_recovery_draft must refuse and leave zero plaintext files.
+        engine.unlock_note(&note.id, "secret-pass").unwrap();
+        assert!(!engine
+            .save_recovery_draft(&note.id, "私密便签", "绝密银行卡号 6222")
+            .unwrap());
+        assert_eq!(
+            fs::read_dir(&engine.paths.drafts_dir).unwrap().count(),
+            0,
+            "encrypted note must never leave plaintext draft on disk"
+        );
+        assert!(engine.list_recovery_drafts().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn readonly_notes_dir_fails_cleanly_and_recovers_on_retry() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let mut engine = StorageEngine::open(Some(root.clone())).unwrap();
+        let note = engine
+            .create_note(None, Some("只读测试".into()), Some("原始内容".into()))
+            .unwrap();
+
+        // Set notes_dir read-only (0o555) so atomic temp file creation fails.
+        let notes_dir = engine.paths.notes_dir.clone();
+        fs::set_permissions(&notes_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let err = engine.update_note(NoteUpdatePayload {
+            id: note.id.clone(),
+            title: None,
+            content: Some("只读期间继续输入的新内容".into()),
+            skin: None,
+            paper_color: None,
+            celadon_watermark: None,
+            ink_variant: None,
+            ink_watermark: None,
+            workspace: None,
+            tags: None,
+            pinned: None,
+            collapsed: None,
+            click_through: None,
+            edge_dock: None,
+            opacity: None,
+            font_size: None,
+            bounds: None,
+            archived: None,
+        });
+        // Restore write permission immediately so tempdir cleanup always succeeds even if assertions fail.
+        fs::set_permissions(&notes_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(err.is_err(), "writing into read-only notes_dir must fail cleanly");
+        assert_eq!(
+            engine.get_note(&note.id).unwrap().unwrap().content,
+            "原始内容"
+        );
+
+        // Retry after permission restored -> succeeds and persists across reopen.
+        let saved = engine
+            .update_note(NoteUpdatePayload {
+                id: note.id.clone(),
+                title: None,
+                content: Some("只读期间继续输入的新内容".into()),
+                skin: None,
+                paper_color: None,
+                celadon_watermark: None,
+                ink_variant: None,
+                ink_watermark: None,
+                workspace: None,
+                tags: None,
+                pinned: None,
+                collapsed: None,
+                click_through: None,
+                edge_dock: None,
+                opacity: None,
+                font_size: None,
+                bounds: None,
+                archived: None,
+            })
+            .unwrap();
+        assert_eq!(saved.content, "只读期间继续输入的新内容");
+        drop(engine);
+
+        let reopened = StorageEngine::open(Some(root)).unwrap();
+        assert_eq!(
+            reopened.get_note(&note.id).unwrap().unwrap().content,
+            "只读期间继续输入的新内容"
+        );
+    }
+
+    #[test]
+    fn update_hub_window_state_persists_without_clobbering_other_config() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let engine = StorageEngine::open(Some(root.clone())).unwrap();
+        let mut cfg = engine.load_config();
+        cfg.default_font_size = 18;
+        cfg.break_reminder_enabled = true;
+        engine.save_config(&cfg).unwrap();
+
+        let hub_state = HubWindowState {
+            x: 2040.0,
+            y: 90.0,
+            w: 1180.0,
+            h: 780.0,
+            maximized: true,
+            monitor_name: Some("HDMI-2".into()),
+            monitor_x: Some(1920.0),
+            monitor_y: Some(0.0),
+        };
+        engine.update_hub_window_state(hub_state.clone()).unwrap();
+        drop(engine);
+
+        let reopened = StorageEngine::open(Some(root)).unwrap();
+        let reloaded = reopened.load_config();
+        assert_eq!(reloaded.default_font_size, 18);
+        assert!(reloaded.break_reminder_enabled);
+        assert_eq!(reloaded.hub_window, Some(hub_state));
     }
 }

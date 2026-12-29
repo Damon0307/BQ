@@ -22,9 +22,11 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use windows::{
-    arrange_desktop_notes, attach_hub_close_handler, open_or_focus_clipboard, open_or_focus_hub,
+    apply_hub_window_placement, arrange_desktop_notes, attach_hub_window_handlers,
+    capture_and_flush_hub_state, open_or_focus_clipboard, open_or_focus_hub,
     open_or_focus_note_window, open_or_focus_quick_capture, spawn_geometry_saver,
-    start_screen_capture, toggle_all_notes, toggle_boss_key, unlock_all_click_through, AppState,
+    spawn_hub_geometry_saver, start_screen_capture, toggle_all_notes, toggle_boss_key,
+    unlock_all_click_through, AppState,
 };
 
 /// Unregisters existing shortcuts and registers the provided config, returning an error listing
@@ -147,11 +149,15 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("BQ 便携便签 v0.3.11")
+        .tooltip("BQ 便携便签 v0.3.12")
         .on_menu_event(|app_handle, event| {
             let id = event.id.as_ref().to_string();
             if id == "quit" {
-                app_handle.exit(0);
+                let app = app_handle.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = capture_and_flush_hub_state(&app);
+                    app.exit(0);
+                });
                 return;
             }
             let app = app_handle.clone();
@@ -242,6 +248,8 @@ pub fn run() {
     let storage_arc = Arc::new(Mutex::new(storage));
     let app_handle_slot = Arc::new(OnceLock::new());
     let geom_tx = spawn_geometry_saver(Arc::clone(&app_handle_slot), Arc::clone(&storage_arc));
+    let last_hub_state = Arc::new(Mutex::new(init_cfg.hub_window.clone()));
+    let hub_geom_tx = spawn_hub_geometry_saver(Arc::clone(&storage_arc), Arc::clone(&last_hub_state));
     let clipboard_cfg_for_monitor = Arc::clone(&clipboard_cfg);
     let start_minimized = std::env::args().any(|a| a == "--minimized");
 
@@ -252,6 +260,8 @@ pub fn run() {
         boss_active: Arc::new(Mutex::new(false)),
         notes_visible: Arc::new(Mutex::new(true)),
         geom_tx,
+        hub_geom_tx,
+        last_hub_state,
         clipboard_cfg,
         http_client: market::build_http_client(),
         market_runtime: Arc::new(Mutex::new(market::MarketRuntimeState::default())),
@@ -271,9 +281,13 @@ pub fn run() {
 
             if let Some(hub) = app.get_webview_window("hub") {
                 win32::apply_windows_window_polish(&hub);
-                attach_hub_close_handler(&hub);
+                apply_hub_window_placement(&handle, &hub);
+                attach_hub_window_handlers(&handle, &hub);
                 if start_minimized {
                     let _ = hub.hide();
+                } else {
+                    let _ = hub.show();
+                    let _ = hub.set_focus();
                 }
             }
 
@@ -380,6 +394,12 @@ pub fn run() {
             commands::mark_market_alerts_read,
             commands::clear_market_alert_logs,
             commands::create_stock_note,
+            commands::list_recovery_drafts,
+            commands::get_recovery_draft,
+            commands::save_recovery_draft,
+            commands::clear_recovery_draft,
+            commands::save_recovery_draft_as_copy,
+            commands::save_hub_window_state,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BQ portable notes");

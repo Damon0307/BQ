@@ -10,6 +10,7 @@ import {
   Download,
   ExternalLink,
   EyeOff,
+  FileDiff,
   FolderOpen,
   Ghost,
   Layers,
@@ -46,6 +47,7 @@ import {
   MarketSnapshot,
   Note,
   PriceAlertLog,
+  RecoveryDraft,
   Reminder,
   ShortcutConfig,
   SkinId,
@@ -54,6 +56,7 @@ import {
 import { NoteSummary } from "./NoteImage";
 import { CalendarTimelineView } from "./CalendarTimelineView";
 import { ClipboardPanel } from "./ClipboardPanel";
+import { DraftRecoveryDrawer } from "./DraftRecoveryDrawer";
 import {
   CeladonSmokeDecorations,
   TibetSnowDecorations,
@@ -149,6 +152,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       if (await win.isMaximized()) await win.unmaximize();
       else await win.maximize();
       setMaximized(await win.isMaximized());
+      void api.saveHubWindowState().catch(() => {});
     } catch { showToast("窗口大小调整失败，请重试"); }
   };
   const [tab, setTab] = useState<HubTab>("notes");
@@ -158,6 +162,8 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const [clipboard, setClipboard] = useState<ClipboardItem[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
+  const [recoveryDrafts, setRecoveryDrafts] = useState<RecoveryDraft[]>([]);
+  const [inspectingDraft, setInspectingDraft] = useState<RecoveryDraft | null>(null);
   const [marketSnapshot, setMarketSnapshot] = useState<MarketSnapshot | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [query, setQuery] = useState("");
@@ -233,16 +239,25 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const refreshAll = useCallback(async () => {
     const seq = ++refreshSeqRef.current;
     try {
-      const [allWithDeleted, todoList, clipList, remList, backupList, cfg, marketSnap] =
-        await Promise.all([
-          api.listNotes(true),
-          api.listTodos(),
-          api.listClipboard(),
-          api.listReminders(),
-          api.listBackups(),
-          api.getConfig(),
-          api.getMarketSnapshot(),
-        ]);
+      const [
+        allWithDeleted,
+        todoList,
+        clipList,
+        remList,
+        backupList,
+        cfg,
+        marketSnap,
+        draftList,
+      ] = await Promise.all([
+        api.listNotes(true),
+        api.listTodos(),
+        api.listClipboard(),
+        api.listReminders(),
+        api.listBackups(),
+        api.getConfig(),
+        api.getMarketSnapshot(),
+        api.listRecoveryDrafts(),
+      ]);
       // Ignore stale full-refresh responses that finish after a newer refresh has started.
       if (seq !== refreshSeqRef.current) return;
       setNotes(allWithDeleted.filter((n) => !n.deleted));
@@ -251,6 +266,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       setClipboard(clipList);
       setReminders(remList);
       setBackups(backupList);
+      setRecoveryDrafts(draftList);
       configRef.current = cfg;
       setConfig(cfg);
       setMarketSnapshot(marketSnap);
@@ -258,6 +274,35 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       console.error("Failed to refresh hub data:", err);
     }
   }, []);
+
+  const handleRestoreRecoveryDraft = async (draft: RecoveryDraft) => {
+    await api.updateNote({
+      id: draft.note_id,
+      title: draft.title,
+      content: draft.content,
+    });
+    await api.clearRecoveryDraft(draft.note_id);
+    setInspectingDraft(null);
+    await refreshAll();
+    showToast("已恢复未提交草稿到原便签");
+  };
+
+  const handleSaveRecoveryDraftAsCopy = async (draft: RecoveryDraft) => {
+    const copy = await api.saveRecoveryDraftAsCopy(draft.note_id, true);
+    setInspectingDraft(null);
+    await refreshAll();
+    if (!isTauriRuntime() && onOpenNoteInPreview) {
+      onOpenNoteInPreview(copy);
+    }
+    showToast(`已另存为副本「${copy.title}」，原便签未改动`);
+  };
+
+  const handleDiscardRecoveryDraft = async (draft: RecoveryDraft) => {
+    await api.clearRecoveryDraft(draft.note_id);
+    setInspectingDraft(null);
+    await refreshAll();
+    showToast("已放弃该未提交草稿");
+  };
 
   useEffect(() => {
     void refreshAll();
@@ -604,7 +649,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.11" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.12" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -630,7 +675,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.11 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.12 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -808,6 +853,48 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           )}
         </div>
       </header>
+
+      {/* Uncommitted Draft Recovery Banner (only rendered when uncommitted drafts actually exist) */}
+      {recoveryDrafts.length > 0 && (
+        <div
+          role="status"
+          data-bq-recovery-banner="hub"
+          className="bq-no-drag relative z-20 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs"
+          style={{
+            borderColor: "var(--bq-border)",
+            background: "var(--bq-accent-soft)",
+            color: "var(--bq-text)",
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <FileDiff size={15} className="shrink-0" style={{ color: "var(--bq-accent)" }} />
+            <span className="truncate font-medium">
+              检测到 {recoveryDrafts.length} 份上次退出前未提交的草稿（原便签文件未被覆盖）
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {recoveryDrafts.slice(0, 3).map((d) => {
+              const targetNote = notes.find((n) => n.id === d.note_id);
+              const label = targetNote?.title || d.title || "未命名便签";
+              return (
+                <button
+                  key={d.note_id}
+                  type="button"
+                  onClick={() => setInspectingDraft(d)}
+                  className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition hover:opacity-90 cursor-pointer"
+                  style={{
+                    borderColor: "var(--bq-accent)",
+                    background: "var(--bq-bg)",
+                    color: "var(--bq-accent)",
+                  }}
+                >
+                  对比与另存：{label.slice(0, 12)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Main Content Layout */}
       <div className="relative z-10 flex min-h-0 flex-1">
@@ -1789,6 +1876,23 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           )}
         </main>
       </div>
+
+      {/* Uncommitted Draft Recovery Diff Modal */}
+      {inspectingDraft && (() => {
+        const target = notes.find((n) => n.id === inspectingDraft.note_id);
+        if (!target) return null;
+        return (
+          <DraftRecoveryDrawer
+            note={target}
+            draft={inspectingDraft}
+            variant="modal"
+            onRestoreToCurrent={handleRestoreRecoveryDraft}
+            onSaveAsCopy={handleSaveRecoveryDraftAsCopy}
+            onDiscard={handleDiscardRecoveryDraft}
+            onClose={() => setInspectingDraft(null)}
+          />
+        );
+      })()}
 
       {/* Subtle Toast Notification */}
       {toast && (

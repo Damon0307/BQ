@@ -1,13 +1,13 @@
 use crate::models::{
-    AppConfig, BackupInfo, ClipboardItem, MarketSnapshot, Note, NoteRevision, NoteUpdatePayload,
-    PriceAlert, PriceAlertPayload, QuoteSourceHealth, Reminder, ScreenCaptureResult, SkinId,
-    StockSearchResult, TodoItem, WatchStock,
+    AppConfig, BackupInfo, ClipboardItem, HubWindowState, MarketSnapshot, Note, NoteRevision,
+    NoteUpdatePayload, PriceAlert, PriceAlertPayload, QuoteSourceHealth, RecoveryDraft, Reminder,
+    ScreenCaptureResult, SkinId, StockSearchResult, TodoItem, WatchStock,
 };
 use crate::portable::set_windows_autostart;
 use crate::win32::set_click_through;
 use crate::windows::{
-    apply_edge_dock, arrange_desktop_notes, close_window_safe, note_window_label,
-    open_or_focus_clipboard, open_or_focus_hub, open_or_focus_note_window,
+    apply_edge_dock, arrange_desktop_notes, capture_and_flush_hub_state, close_window_safe,
+    note_window_label, open_or_focus_clipboard, open_or_focus_hub, open_or_focus_note_window,
     open_or_focus_quick_capture, open_pin_image_window, set_note_window_collapsed,
     start_screen_capture, switch_desktop_workspace, toggle_all_notes, toggle_boss_key,
     unlock_all_click_through, AppState,
@@ -660,13 +660,22 @@ pub async fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig,
             }
         }
 
+        let mut next_config = config;
+        if let Ok(latest) = state.last_hub_state.lock() {
+            if latest.is_some() {
+                next_config.hub_window = latest.clone();
+            } else if next_config.hub_window.is_none() {
+                next_config.hub_window = prev.hub_window.clone();
+            }
+        }
+
         let saved = match {
             let guard = state.storage.lock().map_err(|e| e.to_string())?;
-            guard.save_config(&config)
+            guard.save_config(&next_config)
         } {
             Ok(s) => s,
             Err(err) => {
-                if config.shortcuts != prev.shortcuts {
+                if next_config.shortcuts != prev.shortcuts {
                     let _ = crate::apply_shortcut_config(&app, &prev.shortcuts);
                 }
                 return Err(err);
@@ -1054,6 +1063,82 @@ pub async fn create_stock_note(
     .await
 }
 
+// ---- v0.3.12 Batch 1: Crash Recovery Drafts & Hub Window Memory ----
+
+#[tauri::command]
+pub async fn list_recovery_drafts(app: AppHandle) -> Result<Vec<RecoveryDraft>, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.list_recovery_drafts()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_recovery_draft(
+    app: AppHandle,
+    note_id: String,
+) -> Result<Option<RecoveryDraft>, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.get_recovery_draft(&note_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_recovery_draft(
+    app: AppHandle,
+    note_id: String,
+    title: String,
+    content: String,
+) -> Result<bool, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.save_recovery_draft(&note_id, &title, &content)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn clear_recovery_draft(app: AppHandle, note_id: String) -> Result<(), String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.clear_recovery_draft(&note_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_recovery_draft_as_copy(
+    app: AppHandle,
+    note_id: String,
+    open_window: Option<bool>,
+) -> Result<Note, String> {
+    run_blocking(move || {
+        let copy = {
+            let state = app.state::<AppState>();
+            let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.save_recovery_draft_as_copy(&note_id)?
+        };
+        if open_window.unwrap_or(true) {
+            let _ = open_or_focus_note_window(&app, &copy);
+        }
+        let _ = app.emit("bq://notes-changed", ());
+        Ok(copy)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_hub_window_state(app: AppHandle) -> Result<Option<HubWindowState>, String> {
+    run_blocking(move || capture_and_flush_hub_state(&app)).await
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1072,6 +1157,6 @@ mod tests {
                 );
             }
         }
-        assert_eq!(count, 65, "Expected 65 Tauri commands, found {count}");
+        assert_eq!(count, 71, "Expected 71 Tauri commands, found {count}");
     }
 }

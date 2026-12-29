@@ -260,6 +260,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub welcome_unpinned_v1: bool,
     #[serde(default)]
+    pub hub_window: Option<HubWindowState>,
+    #[serde(default)]
     pub market: MarketConfig,
 }
 
@@ -289,9 +291,35 @@ impl Default for AppConfig {
             portable_dir: String::new(),
             custom_fonts: Vec::new(),
             welcome_unpinned_v1: false,
+            hub_window: None,
             market: MarketConfig::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HubWindowState {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    #[serde(default)]
+    pub maximized: bool,
+    #[serde(default)]
+    pub monitor_name: Option<String>,
+    #[serde(default)]
+    pub monitor_x: Option<f64>,
+    #[serde(default)]
+    pub monitor_y: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RecoveryDraft {
+    pub note_id: String,
+    pub title: String,
+    pub content: String,
+    pub base_updated_at: String,
+    pub saved_at: String,
 }
 
 fn default_market_source_mode() -> String {

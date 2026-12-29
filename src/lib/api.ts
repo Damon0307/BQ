@@ -4,6 +4,7 @@ import {
   AppConfig,
   BackupInfo,
   ClipboardItem,
+  HubWindowState,
   MarketConfig,
   MarketSnapshot,
   Note,
@@ -13,6 +14,7 @@ import {
   PriceAlertLog,
   PriceAlertPayload,
   QuoteSourceHealth,
+  RecoveryDraft,
   Reminder,
   ScreenCaptureResult,
   SkinId,
@@ -44,6 +46,34 @@ export function errorMessage(err: unknown, fallback: string): string {
 
 // ---- Browser Demo / Fallback Storage (for UI preview outside Windows Tauri) ----
 const MOCK_STORAGE_KEY = "bq_portable_preview_v1";
+const MOCK_DRAFTS_KEY = "bq_recovery_drafts_v1";
+
+function loadMockDrafts(): Record<string, RecoveryDraft> {
+  try {
+    const raw = localStorage.getItem(MOCK_DRAFTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, RecoveryDraft>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveMockDrafts(drafts: Record<string, RecoveryDraft>) {
+  try {
+    localStorage.setItem(MOCK_DRAFTS_KEY, JSON.stringify(drafts));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearMockDraft(noteId: string) {
+  const drafts = loadMockDrafts();
+  if (noteId in drafts) {
+    delete drafts[noteId];
+    saveMockDrafts(drafts);
+  }
+}
 
 interface MockState {
   notes: Note[];
@@ -525,23 +555,44 @@ export const api = {
     const idx = st.notes.findIndex((n) => n.id === payload.id);
     if (idx === -1) throw new Error("Note not found");
     const prev = st.notes[idx];
+    if (prev.locked && !prev.is_unlocked && (payload.content !== undefined || payload.title !== undefined)) {
+      throw new Error("便签已锁定，请先输入密码解锁后再编辑");
+    }
     const updated: Note = {
       ...prev,
       ...payload,
       updated_at: new Date().toISOString(),
     };
-    st.notes[idx] = updated;
+    const nextNotes = st.notes.slice();
+    nextNotes[idx] = updated;
+    const nextRevisions = st.revisions.slice();
     if (payload.content !== undefined && payload.content !== prev.content && !updated.locked) {
-      st.revisions.unshift({
+      nextRevisions.unshift({
         id: Date.now(),
         note_id: updated.id,
         title: updated.title,
         content: updated.content,
         created_at: updated.updated_at,
       });
-      st.revisions = st.revisions.slice(0, 100);
     }
-    saveMock(st);
+    const nextState: MockState = {
+      ...st,
+      notes: nextNotes,
+      revisions: nextRevisions.slice(0, 100),
+    };
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(MOCK_STORAGE_KEY, JSON.stringify(nextState));
+    }
+    memoryMockState = nextState;
+    const existingDraft = loadMockDrafts()[updated.id];
+    if (
+      updated.locked ||
+      (existingDraft &&
+        existingDraft.title === updated.title &&
+        existingDraft.content === updated.content)
+    ) {
+      clearMockDraft(updated.id);
+    }
     return updated;
   },
 
@@ -553,6 +604,7 @@ export const api = {
     const target = st.notes.find((n) => n.id === id);
     if (target) target.deleted = true;
     saveMock(st);
+    clearMockDraft(id);
   },
 
   async restoreNote(id: string): Promise<Note> {
@@ -574,6 +626,7 @@ export const api = {
     const st = loadMock();
     st.notes = st.notes.filter((n) => n.id !== id);
     saveMock(st);
+    clearMockDraft(id);
   },
 
   async emptyTrash(): Promise<number> {
@@ -696,6 +749,7 @@ export const api = {
     target.locked = true;
     target.is_unlocked = false;
     saveMock(st);
+    clearMockDraft(noteId);
     return { ...target };
   },
 
@@ -1342,6 +1396,115 @@ export const api = {
       content: summary,
     });
     return this.updateNote({ id: created.id, tags: ["盯盘", "A股"] });
+  },
+
+  // ---- v0.3.12 Batch 1: Crash Recovery Drafts & Hub Window Memory ----
+  async listRecoveryDrafts(): Promise<RecoveryDraft[]> {
+    if (isTauriRuntime()) {
+      return invoke<RecoveryDraft[]>("list_recovery_drafts");
+    }
+    const st = loadMock();
+    const noteMap = new Map(st.notes.map((n) => [n.id, n]));
+    const rawDrafts = loadMockDrafts();
+    const valid: RecoveryDraft[] = [];
+    let dirty = false;
+    for (const [noteId, draft] of Object.entries(rawDrafts)) {
+      const note = noteMap.get(noteId);
+      if (
+        !note ||
+        note.deleted ||
+        note.locked ||
+        (note.title === draft.title && note.content === draft.content)
+      ) {
+        delete rawDrafts[noteId];
+        dirty = true;
+        continue;
+      }
+      valid.push(draft);
+    }
+    if (dirty) saveMockDrafts(rawDrafts);
+    valid.sort((a, b) => b.saved_at.localeCompare(a.saved_at));
+    return valid;
+  },
+
+  async getRecoveryDraft(noteId: string): Promise<RecoveryDraft | null> {
+    if (isTauriRuntime()) {
+      return invoke<RecoveryDraft | null>("get_recovery_draft", { noteId });
+    }
+    const list = await this.listRecoveryDrafts();
+    return list.find((d) => d.note_id === noteId) ?? null;
+  },
+
+  async saveRecoveryDraft(noteId: string, title: string, content: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke<boolean>("save_recovery_draft", { noteId, title, content });
+    }
+    const st = loadMock();
+    const note = st.notes.find((n) => n.id === noteId);
+    if (!note || note.deleted || note.locked) {
+      clearMockDraft(noteId);
+      return false;
+    }
+    if (note.title === title && note.content === content) {
+      clearMockDraft(noteId);
+      return false;
+    }
+    const drafts = loadMockDrafts();
+    drafts[noteId] = {
+      note_id: noteId,
+      title,
+      content,
+      base_updated_at: note.updated_at,
+      saved_at: new Date().toISOString(),
+    };
+    saveMockDrafts(drafts);
+    return true;
+  },
+
+  async clearRecoveryDraft(noteId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("clear_recovery_draft", { noteId });
+    }
+    clearMockDraft(noteId);
+  },
+
+  async saveRecoveryDraftAsCopy(noteId: string, openWindow = true): Promise<Note> {
+    if (isTauriRuntime()) {
+      return invoke<Note>("save_recovery_draft_as_copy", { noteId, openWindow });
+    }
+    const draft = await this.getRecoveryDraft(noteId);
+    if (!draft) throw new Error("未找到可另存的未提交草稿");
+    const orig = await this.getNote(noteId);
+    const baseTitle = draft.title.trim() || "无标题便签";
+    const created = await this.createNote({
+      skin: orig?.skin,
+      title: `${baseTitle}（恢复副本）`,
+      content: draft.content,
+      openWindow,
+    });
+    const copy = orig
+      ? await this.updateNote({
+          id: created.id,
+          skin: orig.skin,
+          paper_color: orig.paper_color,
+          celadon_watermark: orig.celadon_watermark,
+          ink_variant: orig.ink_variant,
+          ink_watermark: orig.ink_watermark,
+          workspace: orig.workspace,
+          tags: [...orig.tags],
+          pinned: false,
+          font_size: orig.font_size,
+        })
+      : created;
+    clearMockDraft(noteId);
+    return copy;
+  },
+
+  async saveHubWindowState(): Promise<HubWindowState | null> {
+    if (isTauriRuntime()) {
+      return invoke<HubWindowState | null>("save_hub_window_state");
+    }
+    return null;
   },
 
   async closeCurrentWindow(): Promise<void> {

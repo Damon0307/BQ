@@ -9,12 +9,19 @@ import {
   Link2,
   Minus,
   Quote,
+  Redo2,
+  Undo2,
 } from "lucide-react";
 import { ResolvedImage } from "./NoteImage";
 import { splitNote, joinNote, insertImage } from "../lib/noteImages";
 import { api } from "../lib/api";
 import { extractLineCalculation } from "../lib/calc";
 import { parseMarkdownLines, toggleTodoLineClient } from "../lib/markdown";
+import {
+  CaretSnapshot,
+  classifyTextEdit,
+  EditChangeKind,
+} from "../lib/undoHistory";
 import { SkinId } from "../types";
 
 interface NoteEditorProps {
@@ -23,7 +30,19 @@ interface NoteEditorProps {
   fontSize?: number;
   mode: "edit" | "preview";
   allNoteTitles?: string[];
+  caretRestore?: { caret: CaretSnapshot; seq: number } | null;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onChange: (nextContent: string) => void;
+  onRecordChange?: (
+    prevContent: string,
+    nextContent: string,
+    kind: EditChangeKind,
+    caretBefore: CaretSnapshot,
+    caretAfter: CaretSnapshot
+  ) => void;
   onChangeFontSize?: (nextSize: number) => void;
   onOpenWikiLink?: (title: string) => void;
   onToggleMode: () => void;
@@ -135,43 +154,156 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   fontSize = 16,
   mode,
   allNoteTitles = [],
+  caretRestore = null,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
   onChange: publish,
+  onRecordChange,
   onImageTask,
   onChangeFontSize,
   onOpenWikiLink,
   onToggleMode,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [active,setActive] = useState(0);
-  const [pending,setPending] = useState<{index:number;url:string}|null>(null);
-  const [pasteError,setPasteError] = useState("");
-  const caretAfterImage = useRef<{index:number;cursor:number}|null>(null);
-  const fields = useRef<(HTMLTextAreaElement|null)[]>([]);
-  const blocks = useMemo(()=>splitNote(whole),[whole]);
-  const index = Math.min(active,blocks.length-1);
-  // Restore the caret during the commit. A frame callback can run before
-  // React mounts the new textarea, or after the user has started typing.
-  React.useLayoutEffect(()=>{
-    const caret=caretAfterImage.current;
+  const [active, setActive] = useState(0);
+  const [pending, setPending] = useState<{ index: number; url: string } | null>(null);
+  const [pasteError, setPasteError] = useState("");
+  const caretAfterImage = useRef<{ index: number; cursor: number } | null>(null);
+  const fields = useRef<(HTMLTextAreaElement | null)[]>([]);
+  const lastCaretRef = useRef<CaretSnapshot>({
+    mode: "edit",
+    target: "body",
+    blockIndex: 0,
+    selectionStart: 0,
+    selectionEnd: 0,
+  });
+  const composingRef = useRef(false);
+  const compositionStartRef = useRef<{
+    whole: string;
+    blockIndex: number;
+    caret: CaretSnapshot;
+  } | null>(null);
+  const lastAppliedRestoreSeqRef = useRef<number>(-1);
+
+  const blocks = useMemo(() => splitNote(whole), [whole]);
+  const index = Math.min(active, blocks.length - 1);
+
+  // Restore the caret after image paste/remove during the commit phase.
+  React.useLayoutEffect(() => {
+    const caret = caretAfterImage.current;
     if (!caret) return;
-    caretAfterImage.current=null;
-    const target=fields.current[caret.index];
+    caretAfterImage.current = null;
+    const target = fields.current[caret.index];
     if (!target) return;
-    target.focus({preventScroll:true});
-    target.setSelectionRange(caret.cursor,caret.cursor);
-    target.scrollIntoView({block:"nearest"});
-  },[whole]);
-  const latest = useRef({whole,publish});
-  latest.current = {whole,publish};
+    target.focus({ preventScroll: true });
+    const clamped = Math.min(Math.max(0, caret.cursor), target.value.length);
+    target.setSelectionRange(clamped, clamped);
+    lastCaretRef.current = {
+      mode: "edit",
+      target: "body",
+      blockIndex: caret.index,
+      selectionStart: clamped,
+      selectionEnd: clamped,
+    };
+    target.scrollIntoView({ block: "nearest" });
+  }, [whole]);
+
+  // Restore exact block focus & cursor selection after Ctrl+Z / Ctrl+Y undo/redo.
+  React.useLayoutEffect(() => {
+    if (!caretRestore || caretRestore.caret.target !== "body" || mode !== "edit") return;
+    if (lastAppliedRestoreSeqRef.current === caretRestore.seq) return;
+    const targetIdx = Math.min(Math.max(0, caretRestore.caret.blockIndex), blocks.length - 1);
+    const target = fields.current[targetIdx];
+    if (!target) return;
+    lastAppliedRestoreSeqRef.current = caretRestore.seq;
+    setActive(targetIdx);
+    textareaRef.current = target;
+    target.focus({ preventScroll: true });
+    const len = target.value.length;
+    const start = Math.min(Math.max(0, caretRestore.caret.selectionStart), len);
+    const end = Math.min(Math.max(start, caretRestore.caret.selectionEnd), len);
+    target.setSelectionRange(start, end);
+    lastCaretRef.current = {
+      mode: "edit",
+      target: "body",
+      blockIndex: targetIdx,
+      selectionStart: start,
+      selectionEnd: end,
+    };
+    target.scrollIntoView({ block: "nearest" });
+  }, [caretRestore, mode, blocks.length, whole]);
+
+  const latest = useRef({ whole, publish, onRecordChange });
+  latest.current = { whole, publish, onRecordChange };
   const content = mode === "edit" ? blocks[index].text : whole;
-  const editBlock = (i:number,value:string) => {
+
+  const syncCaretFromElement = (i: number, el: HTMLTextAreaElement) => {
+    lastCaretRef.current = {
+      mode: "edit",
+      target: "body",
+      blockIndex: i,
+      selectionStart: el.selectionStart ?? 0,
+      selectionEnd: el.selectionEnd ?? 0,
+    };
+  };
+
+  const commitBodyChange = (
+    nextWhole: string,
+    kind: EditChangeKind,
+    caretBefore: CaretSnapshot,
+    caretAfter: CaretSnapshot
+  ) => {
+    const prevWhole = latest.current.whole;
+    latest.current.whole = nextWhole;
+    lastCaretRef.current = caretAfter;
+    if (latest.current.onRecordChange) {
+      latest.current.onRecordChange(prevWhole, nextWhole, kind, caretBefore, caretAfter);
+    } else {
+      latest.current.publish(nextWhole);
+    }
+  };
+
+  const editBlock = (
+    i: number,
+    value: string,
+    kind?: EditChangeKind,
+    caretBefore?: CaretSnapshot,
+    caretAfter?: CaretSnapshot
+  ) => {
     const list = splitNote(latest.current.whole);
     if (!list[i]) return;
+    const prevBlockText = list[i].text;
     list[i].text = value;
-    latest.current.whole=joinNote(list);
-    latest.current.publish(latest.current.whole);
+    const nextWhole = joinNote(list);
+    if (composingRef.current && !kind) {
+      latest.current.whole = nextWhole;
+      latest.current.publish(nextWhole);
+      return;
+    }
+    const effKind = kind ?? classifyTextEdit(prevBlockText, value);
+    const effBefore: CaretSnapshot =
+      caretBefore ??
+      (lastCaretRef.current.blockIndex === i
+        ? { ...lastCaretRef.current, mode: "edit", target: "body" }
+        : {
+            mode: "edit",
+            target: "body",
+            blockIndex: i,
+            selectionStart: prevBlockText.length,
+            selectionEnd: prevBlockText.length,
+          });
+    const effAfter: CaretSnapshot = caretAfter ?? {
+      mode: "edit",
+      target: "body",
+      blockIndex: i,
+      selectionStart: value.length,
+      selectionEnd: value.length,
+    };
+    commitBodyChange(nextWhole, effKind, effBefore, effAfter);
   };
-  const onChange = (value:string) => mode === "edit" ? editBlock(index,value) : publish(value);
+
   const [wikiSuggest, setWikiSuggest] = useState<{
     query: string;
     startIdx: number;
@@ -179,15 +311,19 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const isWarmAccent = skin === "tibet-snow";
   const clampedSize = Math.min(28, Math.max(12, fontSize || 16));
 
-  useEffect(()=>{
-    if (mode!=="edit" || CSS.supports("field-sizing","content")) return;
-    const resize=()=>fields.current.forEach(el=>{
-      if(el){el.style.height="auto";el.style.height=el.scrollHeight+"px";}
-    });
+  useEffect(() => {
+    if (mode !== "edit" || CSS.supports("field-sizing", "content")) return;
+    const resize = () =>
+      fields.current.forEach((el) => {
+        if (el) {
+          el.style.height = "auto";
+          el.style.height = el.scrollHeight + "px";
+        }
+      });
     resize();
-    window.addEventListener("resize",resize);
-    return ()=>window.removeEventListener("resize",resize);
-  },[whole,mode,clampedSize]);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [whole, mode, clampedSize]);
 
   const filteredWikiTitles = useMemo(() => {
     if (!wikiSuggest) return [];
@@ -197,31 +333,50 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       .slice(0, 6);
   }, [wikiSuggest, allNoteTitles]);
 
-  const insertSnippet = (before: string, after = "", placeholder = "") => {
+  const insertSnippet = (
+    before: string,
+    after = "",
+    placeholder = "",
+    kind: EditChangeKind = "format"
+  ) => {
     const el = textareaRef.current;
     const start = el?.selectionStart ?? content.length;
     const end = el?.selectionEnd ?? content.length;
     const selected = content.slice(start, end) || placeholder;
     const next = content.slice(0, start) + before + selected + after + content.slice(end);
-    onChange(next);
+    const cursor = start + before.length + selected.length;
+    editBlock(
+      index,
+      next,
+      kind,
+      { mode: "edit", target: "body", blockIndex: index, selectionStart: start, selectionEnd: end },
+      { mode: "edit", target: "body", blockIndex: index, selectionStart: cursor, selectionEnd: cursor }
+    );
     requestAnimationFrame(() => {
       if (!el) return;
       el.focus();
-      const cursor = start + before.length + selected.length;
       el.selectionStart = el.selectionEnd = cursor;
     });
   };
 
-  const insertLinePrefix = (prefix: string) => {
+  const insertLinePrefix = (prefix: string, kind: EditChangeKind = "format") => {
     const el = textareaRef.current;
     const start = el?.selectionStart ?? content.length;
+    const end = el?.selectionEnd ?? start;
     const lineStart = content.lastIndexOf("\n", start - 1) + 1;
     const next = content.slice(0, lineStart) + prefix + content.slice(lineStart);
-    onChange(next);
+    const cursor = start + prefix.length;
+    editBlock(
+      index,
+      next,
+      kind,
+      { mode: "edit", target: "body", blockIndex: index, selectionStart: start, selectionEnd: end },
+      { mode: "edit", target: "body", blockIndex: index, selectionStart: cursor, selectionEnd: cursor }
+    );
     requestAnimationFrame(() => {
       if (!el) return;
       el.focus();
-      el.selectionStart = el.selectionEnd = start + prefix.length;
+      el.selectionStart = el.selectionEnd = cursor;
     });
   };
 
@@ -232,12 +387,13 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       hour: "2-digit",
       minute: "2-digit",
     });
-    insertSnippet(`[${stamp}] `);
+    insertSnippet(`[${stamp}] `, "", "", "format");
   };
 
   const evaluateCurrentLine = () => {
     const el = textareaRef.current;
     const pos = el?.selectionStart ?? content.length;
+    const end = el?.selectionEnd ?? pos;
     const lineStart = content.lastIndexOf("\n", pos - 1) + 1;
     const lineEndIdx = content.indexOf("\n", pos);
     const lineEnd = lineEndIdx === -1 ? content.length : lineEndIdx;
@@ -245,22 +401,47 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     const calc = extractLineCalculation(line);
     if (!calc) {
       // Insert a calculator prompt if current line isn't an expression yet
-      insertSnippet("= ", "", "128 * 3");
+      insertSnippet("= ", "", "128 * 3", "format");
       return;
     }
     const stripped = line.replace(/\s*=\s*[-0-9.]+\s*$/, "");
     const evaluatedLine = `${stripped} = ${calc.result}`;
     const next = content.slice(0, lineStart) + evaluatedLine + content.slice(lineEnd);
-    onChange(next);
+    const cursor = lineStart + evaluatedLine.length;
+    editBlock(
+      index,
+      next,
+      "format",
+      { mode: "edit", target: "body", blockIndex: index, selectionStart: pos, selectionEnd: end },
+      { mode: "edit", target: "body", blockIndex: index, selectionStart: cursor, selectionEnd: cursor }
+    );
     requestAnimationFrame(() => {
       if (!el) return;
       el.focus();
-      el.selectionStart = el.selectionEnd = lineStart + evaluatedLine.length;
+      el.selectionStart = el.selectionEnd = cursor;
     });
   };
 
-  const handleTextChange = (nextVal: string, cursorPos: number, i:number) => {
-    editBlock(i,nextVal);
+  const handleTextChange = (nextVal: string, cursorPos: number, i: number) => {
+    const prevBlock = splitNote(latest.current.whole)[i]?.text ?? "";
+    const caretBefore: CaretSnapshot =
+      lastCaretRef.current.blockIndex === i
+        ? { ...lastCaretRef.current, mode: "edit", target: "body" }
+        : {
+            mode: "edit",
+            target: "body",
+            blockIndex: i,
+            selectionStart: Math.min(prevBlock.length, cursorPos),
+            selectionEnd: Math.min(prevBlock.length, cursorPos),
+          };
+    const caretAfter: CaretSnapshot = {
+      mode: "edit",
+      target: "body",
+      blockIndex: i,
+      selectionStart: cursorPos,
+      selectionEnd: cursorPos,
+    };
+    editBlock(i, nextVal, undefined, caretBefore, caretAfter);
     // Detect `[[` wikilink autocomplete trigger
     const before = nextVal.slice(0, cursorPos);
     const openIdx = before.lastIndexOf("[[");
@@ -280,44 +461,65 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     const end = el?.selectionStart ?? content.length;
     const inserted = `[[${title}]]`;
     const next = content.slice(0, wikiSuggest.startIdx) + inserted + content.slice(end);
-    onChange(next);
+    const pos = wikiSuggest.startIdx + inserted.length;
+    editBlock(
+      index,
+      next,
+      "format",
+      { mode: "edit", target: "body", blockIndex: index, selectionStart: end, selectionEnd: end },
+      { mode: "edit", target: "body", blockIndex: index, selectionStart: pos, selectionEnd: pos }
+    );
     setWikiSuggest(null);
     requestAnimationFrame(() => {
       if (!el) return;
       el.focus();
-      const pos = wikiSuggest.startIdx + inserted.length;
       el.selectionStart = el.selectionEnd = pos;
     });
   };
 
-  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>, i:number) => {
-    const file=Array.from(e.clipboardData.items).find(item=>item.type.startsWith("image/"))?.getAsFile();
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>, i: number) => {
+    const file = Array.from(e.clipboardData.items)
+      .find((item) => item.type.startsWith("image/"))
+      ?.getAsFile();
     if (!file) return;
     e.preventDefault();
-    if (pending) { setPasteError("上一张图片正在保存，请稍后再粘贴。"); return; }
-    const el=e.currentTarget;
-    const start=el.selectionStart, end=el.selectionEnd, before=el.value;
-    const url=URL.createObjectURL(file);
+    if (pending) {
+      setPasteError("上一张图片正在保存，请稍后再粘贴。");
+      return;
+    }
+    const el = e.currentTarget;
+    const start = el.selectionStart,
+      end = el.selectionEnd,
+      before = el.value;
+    const url = URL.createObjectURL(file);
     setPasteError("");
-    setPending({index:i,url});
-    requestAnimationFrame(()=>el.nextElementSibling?.scrollIntoView({block:"nearest"}));
-    const task=(async()=>{
+    setPending({ index: i, url });
+    requestAnimationFrame(() => el.nextElementSibling?.scrollIntoView({ block: "nearest" }));
+    const task = (async () => {
       try {
-        const data = await new Promise<string>((resolve,reject)=>{
-          const reader=new FileReader();
-          reader.onload=()=>resolve(String(reader.result));
-          reader.onerror=reader.onabort=()=>reject(reader.error);
+        const data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = reader.onabort = () => reject(reader.error);
           reader.readAsDataURL(file);
         });
-        const path=await api.savePastedImage(data,file.type.split("/")[1] || "png");
-        const current=splitNote(latest.current.whole)[i]?.text;
+        const path = await api.savePastedImage(data, file.type.split("/")[1] || "png");
+        const current = splitNote(latest.current.whole)[i]?.text;
         if (current === undefined) throw Error("编辑位置已改变");
         // Never overwrite text entered while a slow disk was writing the attachment.
-        const pos=current.startsWith(before.slice(0,start)) ? start : Math.min(el.selectionStart,current.length);
-        const cut=current===before ? end : pos;
-        const cursor=Math.max(0,el.selectionStart-cut);
-        if (document.activeElement===el) caretAfterImage.current={index:i+1,cursor};
-        editBlock(i,insertImage(current,pos,cut,path));
+        const pos = current.startsWith(before.slice(0, start))
+          ? start
+          : Math.min(el.selectionStart, current.length);
+        const cut = current === before ? end : pos;
+        const cursor = Math.max(0, el.selectionStart - cut);
+        if (document.activeElement === el) caretAfterImage.current = { index: i + 1, cursor };
+        editBlock(
+          i,
+          insertImage(current, pos, cut, path),
+          "image",
+          { mode: "edit", target: "body", blockIndex: i, selectionStart: pos, selectionEnd: cut },
+          { mode: "edit", target: "body", blockIndex: i + 1, selectionStart: cursor, selectionEnd: cursor }
+        );
       } catch {
         setPasteError("图片未能保存，请检查便携目录的写入权限并重新粘贴。");
       } finally {
@@ -328,7 +530,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     onImageTask?.(task);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, i: number) => {
+    syncCaretFromElement(i, e.currentTarget);
     if (wikiSuggest && e.key === "Escape") {
       e.preventDefault();
       setWikiSuggest(null);
@@ -342,6 +545,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     if (e.key === "Enter" && !e.shiftKey) {
       const el = e.currentTarget;
       const pos = el.selectionStart;
+      const end = el.selectionEnd;
       const lineStart = content.lastIndexOf("\n", pos - 1) + 1;
       const currentLine = content.slice(lineStart, pos);
       const todoPrefix = currentLine.match(/^(\s*[-*]\s\[[ xX]\]\s)/);
@@ -349,18 +553,32 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       if (todoPrefix) {
         e.preventDefault();
         const insert = `\n${todoPrefix[1].replace(/\[[xX]\]/, "[ ]")}`;
-        const next = content.slice(0, pos) + insert + content.slice(el.selectionEnd);
-        onChange(next);
+        const next = content.slice(0, pos) + insert + content.slice(end);
+        const cursor = pos + insert.length;
+        editBlock(
+          i,
+          next,
+          "text-insert",
+          { mode: "edit", target: "body", blockIndex: i, selectionStart: pos, selectionEnd: end },
+          { mode: "edit", target: "body", blockIndex: i, selectionStart: cursor, selectionEnd: cursor }
+        );
         requestAnimationFrame(() => {
-          el.selectionStart = el.selectionEnd = pos + insert.length;
+          el.selectionStart = el.selectionEnd = cursor;
         });
       } else if (bulletPrefix && currentLine.trim() !== "-") {
         e.preventDefault();
         const insert = `\n${bulletPrefix[1]}`;
-        const next = content.slice(0, pos) + insert + content.slice(el.selectionEnd);
-        onChange(next);
+        const next = content.slice(0, pos) + insert + content.slice(end);
+        const cursor = pos + insert.length;
+        editBlock(
+          i,
+          next,
+          "text-insert",
+          { mode: "edit", target: "body", blockIndex: i, selectionStart: pos, selectionEnd: end },
+          { mode: "edit", target: "body", blockIndex: i, selectionStart: cursor, selectionEnd: cursor }
+        );
         requestAnimationFrame(() => {
-          el.selectionStart = el.selectionEnd = pos + insert.length;
+          el.selectionStart = el.selectionEnd = cursor;
         });
       }
     }
@@ -369,7 +587,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   if (mode === "edit") {
     return (
       <div className="relative flex h-full flex-col">
-        {/* Quick Markdown Formatting, Calculator & Font Size Toolbar */}
+        {/* Quick Markdown Formatting, Undo/Redo, Calculator & Font Size Toolbar */}
         <div
           className="bq-no-drag flex shrink-0 flex-wrap items-center justify-between gap-1 border-b px-3 py-1.5 text-xs"
           style={{
@@ -379,9 +597,39 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           }}
         >
           <div className="flex flex-wrap items-center gap-0.5">
+            {onUndo && (
+              <button
+                type="button"
+                disabled={!canUndo}
+                onClick={onUndo}
+                title="撤销 (Ctrl+Z)"
+                aria-label="撤销"
+                className="rounded p-1.5 transition hover:bg-black/10 hover:text-[var(--bq-text)] disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default"
+              >
+                <Undo2 size={14} />
+              </button>
+            )}
+            {onRedo && (
+              <button
+                type="button"
+                disabled={!canRedo}
+                onClick={onRedo}
+                title="重做 (Ctrl+Y / Ctrl+Shift+Z)"
+                aria-label="重做"
+                className="rounded p-1.5 transition hover:bg-black/10 hover:text-[var(--bq-text)] disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default"
+              >
+                <Redo2 size={14} />
+              </button>
+            )}
+            {(onUndo || onRedo) && (
+              <span
+                className="mx-0.5 h-3.5 w-px opacity-30"
+                style={{ background: "var(--bq-border)" }}
+              />
+            )}
             <button
               type="button"
-              onClick={() => insertLinePrefix("- [ ] ")}
+              onClick={() => insertLinePrefix("- [ ] ", "todo")}
               title="插入待办项"
               className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
@@ -389,7 +637,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => insertLinePrefix("### ")}
+              onClick={() => insertLinePrefix("### ", "format")}
               title="标题"
               className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
@@ -397,7 +645,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => insertSnippet("**", "**", "重点")}
+              onClick={() => insertSnippet("**", "**", "重点", "format")}
               title="加粗"
               className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
@@ -405,7 +653,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => insertLinePrefix("> ")}
+              onClick={() => insertLinePrefix("> ", "format")}
               title="引用"
               className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
@@ -413,7 +661,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => insertSnippet("`", "`", "code")}
+              onClick={() => insertSnippet("`", "`", "code", "format")}
               title="行内代码"
               className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
@@ -421,7 +669,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => insertSnippet("[[", "]]", "")}
+              onClick={() => insertSnippet("[[", "]]", "", "format")}
               title="插入便签双链 [[标题]]"
               className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
@@ -437,7 +685,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => insertSnippet("\n---\n")}
+              onClick={() => insertSnippet("\n---\n", "", "", "format")}
               title="分割线"
               className="rounded p-1.5 hover:bg-black/10 hover:text-[var(--bq-text)] cursor-pointer"
             >
@@ -476,39 +724,135 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           )}
         </div>
 
-        {pasteError && <p role="alert" className="px-4 py-1 text-xs text-amber-600">{pasteError}</p>}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5" onClick={e=>{
-          if(e.target===e.currentTarget) fields.current[blocks.length-1]?.focus();
-        }}>
-          {blocks.map((part,i)=><React.Fragment key={i}>
-            <textarea
-              ref={el=>{fields.current[i]=el;if(i===index)textareaRef.current=el;}}
-              rows={1} aria-label={"便签正文 "+(i+1)}
-              value={part.text}
-              onFocus={e=>{textareaRef.current=e.currentTarget;setActive(i);if(i!==index)setWikiSuggest(null);}}
-              onChange={e=>handleTextChange(e.target.value,e.target.selectionStart,i)}
-              onPaste={e=>handlePaste(e,i)}
-              onKeyDown={handleKeyDown}
-              placeholder={blocks.length===1 ? "写点什么… 支持 Markdown、待办和 Ctrl+V 贴图" : ""}
-              className="bq-text-block block w-full resize-none bg-transparent leading-[1.82] tracking-[0.015em] outline-none placeholder:opacity-45"
-              style={{ color:"var(--bq-text)",fontFamily:"var(--bq-font-body)",fontSize:clampedSize,
-                minHeight:blocks.length===1 && !pending ? "100%" : "1.82em" }}
-              spellCheck={false}
-            />
-            {pending?.index===i && <img src={pending.url} alt="正在保存图片" className="max-h-48 max-w-full rounded"/>}
-            {part.image && <div className="group relative">
-              <ResolvedImage key={part.image.src} src={part.image.src} alt={part.image.alt}/>
-              <button type="button" title="移除这张图片" aria-label="移除这张图片" disabled={!!pending}
-                className="absolute right-1 top-1 rounded bg-black/65 px-2 py-1 text-xs text-white opacity-0 hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-                onClick={()=>{
-                  const next=splitNote(whole);
-                  next[i].image=undefined;
-                  publish(joinNote(next));
+        {pasteError && (
+          <p role="alert" className="px-4 py-1 text-xs text-amber-600">
+            {pasteError}
+          </p>
+        )}
+        <div
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) fields.current[blocks.length - 1]?.focus();
+          }}
+        >
+          {blocks.map((part, i) => (
+            <React.Fragment key={i}>
+              <textarea
+                ref={(el) => {
+                  fields.current[i] = el;
+                  if (i === index) textareaRef.current = el;
+                }}
+                rows={1}
+                aria-label={"便签正文 " + (i + 1)}
+                value={part.text}
+                onFocus={(e) => {
+                  textareaRef.current = e.currentTarget;
                   setActive(i);
-                  requestAnimationFrame(()=>fields.current[i]?.focus());
-                }}>移除</button>
-            </div>}
-          </React.Fragment>)}
+                  syncCaretFromElement(i, e.currentTarget);
+                  if (i !== index) setWikiSuggest(null);
+                }}
+                onSelect={(e) => syncCaretFromElement(i, e.currentTarget)}
+                onMouseUp={(e) => syncCaretFromElement(i, e.currentTarget)}
+                onKeyUp={(e) => syncCaretFromElement(i, e.currentTarget)}
+                onCompositionStart={(e) => {
+                  composingRef.current = true;
+                  const el = e.currentTarget;
+                  compositionStartRef.current = {
+                    whole: latest.current.whole,
+                    blockIndex: i,
+                    caret: {
+                      mode: "edit",
+                      target: "body",
+                      blockIndex: i,
+                      selectionStart: el.selectionStart ?? 0,
+                      selectionEnd: el.selectionEnd ?? 0,
+                    },
+                  };
+                }}
+                onCompositionEnd={(e) => {
+                  composingRef.current = false;
+                  const el = e.currentTarget;
+                  const started = compositionStartRef.current;
+                  compositionStartRef.current = null;
+                  if (!started) return;
+                  const list = splitNote(latest.current.whole);
+                  if (list[i]) list[i].text = el.value;
+                  const nextWhole = joinNote(list);
+                  const caretAfter: CaretSnapshot = {
+                    mode: "edit",
+                    target: "body",
+                    blockIndex: i,
+                    selectionStart: el.selectionStart ?? el.value.length,
+                    selectionEnd: el.selectionEnd ?? el.value.length,
+                  };
+                  if (nextWhole !== started.whole) {
+                    // Temporarily roll latest.whole back so onRecordChange records started.whole -> nextWhole cleanly.
+                    latest.current.whole = started.whole;
+                    commitBodyChange(
+                      nextWhole,
+                      classifyTextEdit(started.whole, nextWhole),
+                      started.caret,
+                      caretAfter
+                    );
+                  }
+                }}
+                onChange={(e) => handleTextChange(e.target.value, e.target.selectionStart, i)}
+                onPaste={(e) => handlePaste(e, i)}
+                onKeyDown={(e) => handleKeyDown(e, i)}
+                placeholder={
+                  blocks.length === 1 ? "写点什么… 支持 Markdown、待办和 Ctrl+V 贴图" : ""
+                }
+                className="bq-text-block block w-full resize-none bg-transparent leading-[1.82] tracking-[0.015em] outline-none placeholder:opacity-45"
+                style={{
+                  color: "var(--bq-text)",
+                  fontFamily: "var(--bq-font-body)",
+                  fontSize: clampedSize,
+                  minHeight: blocks.length === 1 && !pending ? "100%" : "1.82em",
+                }}
+                spellCheck={false}
+              />
+              {pending?.index === i && (
+                <img src={pending.url} alt="正在保存图片" className="max-h-48 max-w-full rounded" />
+              )}
+              {part.image && (
+                <div className="group relative">
+                  <ResolvedImage key={part.image.src} src={part.image.src} alt={part.image.alt} />
+                  <button
+                    type="button"
+                    title="移除这张图片"
+                    aria-label="移除这张图片"
+                    disabled={!!pending}
+                    className="absolute right-1 top-1 rounded bg-black/65 px-2 py-1 text-xs text-white opacity-0 hover:bg-black/80 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+                    onClick={() => {
+                      const next = splitNote(latest.current.whole);
+                      const anchorPos = next[i]?.text.length ?? 0;
+                      const caretBefore: CaretSnapshot = {
+                        mode: "edit",
+                        target: "body",
+                        blockIndex: i,
+                        selectionStart: anchorPos,
+                        selectionEnd: anchorPos,
+                      };
+                      next[i].image = undefined;
+                      const nextWhole = joinNote(next);
+                      const caretAfter: CaretSnapshot = {
+                        mode: "edit",
+                        target: "body",
+                        blockIndex: i,
+                        selectionStart: anchorPos,
+                        selectionEnd: anchorPos,
+                      };
+                      caretAfterImage.current = { index: i, cursor: anchorPos };
+                      setActive(i);
+                      commitBodyChange(nextWhole, "image", caretBefore, caretAfter);
+                    }}
+                  >
+                    移除
+                  </button>
+                </div>
+              )}
+            </React.Fragment>
+          ))}
         </div>
 
         {/* Inline [[Wikilink]] Autocomplete Popover */}
@@ -600,7 +944,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             type="button"
             onClick={() => {
               const next = toggleTodoLineClient(content, line.lineNumber, !checked);
-              onChange(next);
+              const previewCaret: CaretSnapshot = {
+                mode: "preview",
+                target: "body",
+                blockIndex: 0,
+                selectionStart: 0,
+                selectionEnd: 0,
+              };
+              commitBodyChange(next, "todo", previewCaret, previewCaret);
             }}
             className="mt-1 flex h-[18px] w-[18px] shrink-0 items-center justify-center border transition cursor-pointer"
             style={{

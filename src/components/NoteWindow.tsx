@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Copy,
   Eye,
+  FileDiff,
   Ghost,
   History,
   ImageDown,
@@ -26,8 +27,20 @@ import { api, isTauriRuntime } from "../lib/api";
 import { SerialTaskQueue } from "../lib/asyncQueue";
 import { renderNoteCardPngDataUrl } from "../lib/exportCard";
 import { getTodoStats, sortCompletedTodosToBottom } from "../lib/markdown";
+import {
+  applyRedo,
+  applyUndo,
+  CaretSnapshot,
+  createUndoHistory,
+  EditChangeKind,
+  pushHistory,
+  UndoHistoryState,
+  UndoRedoResult,
+  UndoSnapshot,
+} from "../lib/undoHistory";
 import { startWindowDragSafely } from "../lib/window";
-import { InkFontStyle, Note, NoteUpdatePayload, Reminder } from "../types";
+import { InkFontStyle, Note, NoteUpdatePayload, RecoveryDraft, Reminder } from "../types";
+import { DraftRecoveryDrawer } from "./DraftRecoveryDrawer";
 import {
   CeladonSmokeDecorations,
   TibetSnowDecorations,
@@ -93,23 +106,48 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const [sliderFontSize, setSliderFontSize] = useState(note.font_size || 16);
   const [sliderOpacity, setSliderOpacity] = useState(Math.round(note.opacity * 100));
 
+  // Batch 1: save status indicator, uncommitted draft recovery, and unified note-level undo/redo
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [retryingSave, setRetryingSave] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [pendingRecoveryDraft, setPendingRecoveryDraft] = useState<RecoveryDraft | null>(null);
+  const [showRecoveryDrawer, setShowRecoveryDrawer] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState("");
+  const [historyMeta, setHistoryMeta] = useState({ canUndo: false, canRedo: false });
+  const [caretRestore, setCaretRestore] = useState<{ caret: CaretSnapshot; seq: number } | null>(
+    null
+  );
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const lastTitleCaretRef = useRef({ start: note.title.length, end: note.title.length });
   const saveTimerRef = useRef<number | null>(null);
+  const savedHideTimerRef = useRef<number | null>(null);
+  const draftTimerRef = useRef<number | null>(null);
+  const draftSinceRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
   const dockTimerRef = useRef<number | null>(null);
   const fontTimerRef = useRef<number | null>(null);
   const opacityTimerRef = useRef<number | null>(null);
   const imageTask = useRef<Promise<void> | null>(null);
   const closing = useRef(false);
-  const [saveError, setSaveError] = useState("");
   const typingSince = useRef<number | null>(null);
   const dirtyRef = useRef(false);
   const lastNoteIdRef = useRef(note.id);
   const noteIdRef = useRef(note.id);
+  const noteLockedRef = useRef(note.locked);
+  const modeRef = useRef(mode);
   const lastUnlockedRef = useRef(note.is_unlocked);
   const latestDraftRef = useRef({ title: note.title, content: note.content });
+  const historyRef = useRef<UndoHistoryState>(createUndoHistory(100));
+  const restoreSeqRef = useRef(0);
+
   // Serialize all note updates for this window so concurrent IPC requests cannot write
   // an older draft after a newer one (spawn_blocking pool may otherwise reorder execution).
   const [saveQueue] = useState(() => new SerialTaskQueue());
   noteIdRef.current = note.id;
+  noteLockedRef.current = note.locked;
+  modeRef.current = mode;
 
   const isCeladon = note.skin === "classic-paper";
   const isTibetSnow = note.skin === "tibet-snow";
@@ -117,7 +155,71 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
   const todoStats = useMemo(() => getTodoStats(content), [content]);
   const hasActiveOverlay =
-    showSkinPicker || showReminder || showRevisions || lockModal !== null || showTagInput;
+    showSkinPicker ||
+    showReminder ||
+    showRevisions ||
+    showRecoveryDrawer ||
+    lockModal !== null ||
+    showTagInput;
+
+  const syncHistoryMeta = () => {
+    setHistoryMeta({
+      canUndo: historyRef.current.past.length > 0,
+      canRedo: historyRef.current.future.length > 0,
+    });
+  };
+
+  const recordHistoryStep = (
+    before: UndoSnapshot,
+    after: UndoSnapshot,
+    kind: EditChangeKind,
+    opMode: "edit" | "preview"
+  ) => {
+    historyRef.current = pushHistory(historyRef.current, {
+      before,
+      after,
+      kind,
+      opMode,
+      timestamp: Date.now(),
+    });
+    syncHistoryMeta();
+  };
+
+  const showTransientNotice = (msg: string) => {
+    setRecoveryNotice(msg);
+    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setRecoveryNotice("");
+    }, 2600);
+  };
+
+  const cancelPendingDraftCheckpoint = () => {
+    if (draftTimerRef.current) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    draftSinceRef.current = null;
+  };
+
+  // Persist an isolated recovery checkpoint ONLY for non-encrypted notes (hard security rule:
+  // encrypted notes MUST NEVER write plaintext drafts to disk even while unlocked in memory).
+  const scheduleRecoveryDraft = (targetId: string, nextTitle: string, nextContent: string) => {
+    if (noteLockedRef.current) {
+      cancelPendingDraftCheckpoint();
+      return;
+    }
+    if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
+    const now = performance.now();
+    draftSinceRef.current ??= now;
+    const delay = Math.min(120, Math.max(0, 500 - (now - draftSinceRef.current)));
+    draftTimerRef.current = window.setTimeout(() => {
+      draftTimerRef.current = null;
+      draftSinceRef.current = null;
+      if (noteLockedRef.current || noteIdRef.current !== targetId) return;
+      void api.saveRecoveryDraft(targetId, nextTitle, nextContent).catch(() => {});
+    }, delay);
+  };
 
   const enqueueUpdate = (
     targetNoteId: string,
@@ -125,18 +227,40 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     notify: (updated: Note) => void
   ): Promise<void> =>
     saveQueue.enqueue(async () => {
+      const touchesDraft = patch.title !== undefined || patch.content !== undefined;
+      if (targetNoteId === noteIdRef.current && touchesDraft) {
+        if (savedHideTimerRef.current) {
+          window.clearTimeout(savedHideTimerRef.current);
+          savedHideTimerRef.current = null;
+        }
+        setSaveState((prev) => (prev === "error" ? "error" : "saving"));
+      }
       try {
         const updated = await api.updateNote({ id: targetNoteId, ...patch });
-        if (targetNoteId === noteIdRef.current && patch.content !== undefined &&
-            patch.content === latestDraftRef.current.content && patch.title === latestDraftRef.current.title) {
+        if (
+          targetNoteId === noteIdRef.current &&
+          touchesDraft &&
+          (patch.content === undefined || patch.content === latestDraftRef.current.content) &&
+          (patch.title === undefined || patch.title === latestDraftRef.current.title)
+        ) {
           dirtyRef.current = false;
           setSaveError("");
+          setRetryingSave(false);
+          setSaveState("saved");
+          cancelPendingDraftCheckpoint();
+          if (savedHideTimerRef.current) window.clearTimeout(savedHideTimerRef.current);
+          savedHideTimerRef.current = window.setTimeout(() => {
+            savedHideTimerRef.current = null;
+            setSaveState((cur) => (cur === "saved" ? "idle" : cur));
+          }, 2200);
         }
         notify(updated);
       } catch (err) {
-        if (targetNoteId === noteIdRef.current && (patch.title !== undefined || patch.content !== undefined)) {
+        if (targetNoteId === noteIdRef.current && touchesDraft) {
           dirtyRef.current = true;
-          setSaveError("草稿尚未保存，请检查便签是否已解锁、目录是否可写，再重试。");
+          setRetryingSave(false);
+          setSaveState("error");
+          setSaveError("保存失败，输入内容已保留在当前窗口，请检查目录写权限或解锁状态后重试。");
         }
         console.error("Failed to update note:", err);
       }
@@ -172,6 +296,12 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     return commitUpdate({ title: draft.title, content: draft.content });
   };
 
+  const retrySave = async () => {
+    setRetryingSave(true);
+    dirtyRef.current = true;
+    await flushPendingSave();
+  };
+
   useEffect(() => {
     if (!fontTimerRef.current) setSliderFontSize(note.font_size || 16);
   }, [note.id, note.font_size]);
@@ -179,6 +309,30 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   useEffect(() => {
     if (!opacityTimerRef.current) setSliderOpacity(Math.round(note.opacity * 100));
   }, [note.id, note.opacity]);
+
+  // Check for uncommitted recovery draft on open (never for encrypted notes).
+  useEffect(() => {
+    if (note.locked) {
+      cancelPendingDraftCheckpoint();
+      setPendingRecoveryDraft(null);
+      setShowRecoveryDrawer(false);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getRecoveryDraft(note.id)
+      .then((draft) => {
+        if (!cancelled) {
+          setPendingRecoveryDraft(draft);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPendingRecoveryDraft(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [note.id, note.locked]);
 
   // Flush pending edits on window blur / unmount / note switch. Declared BEFORE the prop-sync
   // effect so cleanup captures and saves the outgoing note's draft before refs reset.
@@ -198,6 +352,15 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
+      }
+      if (savedHideTimerRef.current) {
+        window.clearTimeout(savedHideTimerRef.current);
+        savedHideTimerRef.current = null;
+      }
+      cancelPendingDraftCheckpoint();
+      if (noticeTimerRef.current) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
       }
       if (dirtyRef.current) {
         dirtyRef.current = false;
@@ -233,9 +396,17 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
     if (idChanged) {
       typingSince.current = null;
+      cancelPendingDraftCheckpoint();
       setSaveError("");
+      setRetryingSave(false);
+      setSaveState("idle");
+      setShowRecoveryDrawer(false);
+      setPendingRecoveryDraft(null);
       dirtyRef.current = false;
       latestDraftRef.current = { title: note.title, content: note.content };
+      lastTitleCaretRef.current = { start: note.title.length, end: note.title.length };
+      historyRef.current = createUndoHistory(100);
+      syncHistoryMeta();
       setTitle(note.title);
       setContent(note.content);
       return;
@@ -257,14 +428,168 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     }
   }, [note.id, note.title, note.content, note.is_unlocked]);
 
-  // Close open popovers on Escape & allow Ctrl++ / Ctrl+- font size zoom
+  const scheduleContentSave = (nextTitle: string, nextContent: string) => {
+    dirtyRef.current = true;
+    latestDraftRef.current = { title: nextTitle, content: nextContent };
+    if (savedHideTimerRef.current) {
+      window.clearTimeout(savedHideTimerRef.current);
+      savedHideTimerRef.current = null;
+    }
+    setSaveState((prev) => (prev === "error" ? "error" : "saving"));
+    scheduleRecoveryDraft(noteIdRef.current, nextTitle, nextContent);
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    const now = performance.now();
+    typingSince.current ??= now;
+    const delay = Math.min(420, Math.max(0, 2000 - (now - typingSince.current)));
+    saveTimerRef.current = window.setTimeout(() => {
+      typingSince.current = null;
+      saveTimerRef.current = null;
+      const draft = latestDraftRef.current;
+      dirtyRef.current = false;
+      void commitUpdate({ title: draft.title, content: draft.content });
+    }, delay);
+  };
+
+  const applyHistoryResult = (res: UndoRedoResult) => {
+    historyRef.current = res.nextState;
+    syncHistoryMeta();
+    const { title: nextTitle, content: nextContent, caret } = res.restored;
+    setTitle(nextTitle);
+    setContent(nextContent);
+    scheduleContentSave(nextTitle, nextContent);
+
+    if (caret.target === "title") {
+      requestAnimationFrame(() => {
+        const el = titleInputRef.current;
+        if (!el) return;
+        el.focus();
+        const len = el.value.length;
+        const start = Math.min(Math.max(0, caret.selectionStart), len);
+        const end = Math.min(Math.max(start, caret.selectionEnd), len);
+        el.setSelectionRange(start, end);
+        lastTitleCaretRef.current = { start, end };
+      });
+    } else if (caret.mode === "edit") {
+      if (modeRef.current !== "edit") {
+        setMode("edit");
+      }
+      restoreSeqRef.current += 1;
+      setCaretRestore({ caret, seq: restoreSeqRef.current });
+    }
+  };
+
+  const handleUndo = () => {
+    const res = applyUndo(historyRef.current);
+    if (res) applyHistoryResult(res);
+  };
+
+  const handleRedo = () => {
+    const res = applyRedo(historyRef.current);
+    if (res) applyHistoryResult(res);
+  };
+
+  const handleEditorRecordChange = (
+    prevContent: string,
+    nextContent: string,
+    kind: EditChangeKind,
+    caretBefore: CaretSnapshot,
+    caretAfter: CaretSnapshot
+  ) => {
+    const curTitle = latestDraftRef.current.title;
+    recordHistoryStep(
+      { title: curTitle, content: prevContent, caret: caretBefore },
+      { title: curTitle, content: nextContent, caret: caretAfter },
+      kind,
+      caretAfter.mode
+    );
+    setContent(nextContent);
+    scheduleContentSave(curTitle, nextContent);
+  };
+
+  const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const prevTitle = latestDraftRef.current.title;
+    const nextTitle = e.target.value;
+    const curContent = latestDraftRef.current.content;
+    const nextStart = e.target.selectionStart ?? nextTitle.length;
+    const nextEnd = e.target.selectionEnd ?? nextStart;
+    recordHistoryStep(
+      {
+        title: prevTitle,
+        content: curContent,
+        caret: {
+          mode: modeRef.current,
+          target: "title",
+          blockIndex: 0,
+          selectionStart: lastTitleCaretRef.current.start,
+          selectionEnd: lastTitleCaretRef.current.end,
+        },
+      },
+      {
+        title: nextTitle,
+        content: curContent,
+        caret: {
+          mode: modeRef.current,
+          target: "title",
+          blockIndex: 0,
+          selectionStart: nextStart,
+          selectionEnd: nextEnd,
+        },
+      },
+      "title",
+      modeRef.current
+    );
+    lastTitleCaretRef.current = { start: nextStart, end: nextEnd };
+    setTitle(nextTitle);
+    scheduleContentSave(nextTitle, curContent);
+  };
+
+  // Close open popovers on Escape, support Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z unified undo/redo,
+  // and Ctrl++ / Ctrl+- font size zoom.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && (showSkinPicker || showReminder)) {
+      if (e.isComposing || e.keyCode === 229) return;
+
+      if (e.key === "Escape" && (showSkinPicker || showReminder || showRecoveryDrawer)) {
         setShowSkinPicker(false);
         setShowReminder(false);
+        setShowRecoveryDrawer(false);
         return;
       }
+
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
+      const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const insideThisNote =
+        isStandaloneWindow ||
+        Boolean(rootRef.current?.contains(targetEl)) ||
+        Boolean(rootRef.current?.contains(activeEl));
+      if (!insideThisNote) return;
+
+      const modalLocked =
+        note.collapsed ||
+        (note.locked && !note.is_unlocked) ||
+        showSkinPicker ||
+        showReminder ||
+        showRevisions ||
+        showRecoveryDrawer ||
+        lockModal !== null;
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !modalLocked) {
+        const keyLower = e.key.toLowerCase();
+        const isUndoKey = keyLower === "z" && !e.shiftKey;
+        const isRedoKey = (keyLower === "z" && e.shiftKey) || (keyLower === "y" && !e.shiftKey);
+        if (isUndoKey || isRedoKey) {
+          const isLocalInput =
+            Boolean(targetEl?.closest('[data-bq-local-input="true"]')) ||
+            (targetEl?.tagName === "INPUT" && targetEl.getAttribute("data-bq-note-title") !== "true");
+          if (!isLocalInput) {
+            e.preventDefault();
+            if (isUndoKey) handleUndo();
+            else handleRedo();
+            return;
+          }
+        }
+      }
+
       if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) {
         e.preventDefault();
         const next = Math.min(28, (note.font_size || 16) + 1);
@@ -277,22 +602,62 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [showSkinPicker, showReminder, note.id, note.font_size]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    showSkinPicker,
+    showReminder,
+    showRevisions,
+    showRecoveryDrawer,
+    lockModal,
+    note.id,
+    note.font_size,
+    note.collapsed,
+    note.locked,
+    note.is_unlocked,
+    isStandaloneWindow,
+  ]);
 
-  const scheduleContentSave = (nextTitle: string, nextContent: string) => {
-    dirtyRef.current = true;
-    latestDraftRef.current = { title: nextTitle, content: nextContent };
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    const now = performance.now();
-    typingSince.current ??= now;
-    const delay = Math.min(420, Math.max(0, 2000 - (now - typingSince.current)));
-    saveTimerRef.current = window.setTimeout(() => {
-      typingSince.current = null;
-      saveTimerRef.current = null;
-      const draft = latestDraftRef.current;
-      dirtyRef.current = false;
-      void commitUpdate({ title: draft.title, content: draft.content });
-    }, delay);
+  const handleRestoreRecoveryDraft = async (draft: RecoveryDraft) => {
+    const prevTitle = latestDraftRef.current.title;
+    const prevContent = latestDraftRef.current.content;
+    const caret: CaretSnapshot = {
+      mode: modeRef.current,
+      target: "body",
+      blockIndex: 0,
+      selectionStart: 0,
+      selectionEnd: 0,
+    };
+    recordHistoryStep(
+      { title: prevTitle, content: prevContent, caret },
+      { title: draft.title, content: draft.content, caret },
+      "restore",
+      modeRef.current
+    );
+    setTitle(draft.title);
+    setContent(draft.content);
+    latestDraftRef.current = { title: draft.title, content: draft.content };
+    dirtyRef.current = false;
+    await commitUpdate({ title: draft.title, content: draft.content });
+    await api.clearRecoveryDraft(note.id).catch(() => {});
+    setPendingRecoveryDraft(null);
+    setShowRecoveryDrawer(false);
+    showTransientNotice("已恢复未提交草稿");
+  };
+
+  const handleSaveRecoveryDraftAsCopy = async (_draft: RecoveryDraft) => {
+    const copy = await api.saveRecoveryDraftAsCopy(note.id, true);
+    setPendingRecoveryDraft(null);
+    setShowRecoveryDrawer(false);
+    showTransientNotice("已另存为副本，原便签未改动");
+    if (!isTauriRuntime()) {
+      onOpenLinkedNote?.(copy);
+    }
+  };
+
+  const handleDiscardRecoveryDraft = async (_draft: RecoveryDraft) => {
+    await api.clearRecoveryDraft(note.id);
+    setPendingRecoveryDraft(null);
+    setShowRecoveryDrawer(false);
   };
 
   const handleWheelOpacity = (e: React.WheelEvent) => {
@@ -382,6 +747,19 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const handleSinkCompletedTodos = async () => {
     const sorted = sortCompletedTodosToBottom(content);
     if (sorted !== content) {
+      const caret: CaretSnapshot = {
+        mode: modeRef.current,
+        target: "body",
+        blockIndex: 0,
+        selectionStart: 0,
+        selectionEnd: 0,
+      };
+      recordHistoryStep(
+        { title, content, caret },
+        { title, content: sorted, caret },
+        "todo",
+        modeRef.current
+      );
       setContent(sorted);
       scheduleContentSave(title, sorted);
       await flushPendingSave();
@@ -444,12 +822,15 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   useEffect(() => {
     if (!isStandaloneWindow || !isTauriRuntime()) return;
     let active = true;
-    const off = getCurrentWindow().onCloseRequested(event => {
+    const off = getCurrentWindow().onCloseRequested((event) => {
       if (!active) return;
       event.preventDefault();
       void handleClose();
     });
-    return () => { active = false; void off.then(fn => fn()); };
+    return () => {
+      active = false;
+      void off.then((fn) => fn());
+    };
   }, [note.id, isStandaloneWindow]);
 
   const handleDelete = async () => {
@@ -461,12 +842,14 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     } catch (err) {
       console.error("Failed to delete note:", err);
       // Restore the pending draft schedule if deletion failed so edits are not lost.
-      if (dirtyRef.current) scheduleContentSave(latestDraftRef.current.title, latestDraftRef.current.content);
+      if (dirtyRef.current)
+        scheduleContentSave(latestDraftRef.current.title, latestDraftRef.current.content);
     }
   };
 
   return (
     <div
+      ref={rootRef}
       className={`bq-skin bq-note flex h-full w-full flex-col ${reminderAlert ? "bq-reminder-alert" : ""}`}
       data-skin={note.skin}
       data-paper={note.paper_color}
@@ -529,12 +912,41 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           )}
 
           <input
+            ref={titleInputRef}
+            data-bq-note-title="true"
             type="text"
             value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              scheduleContentSave(e.target.value, content);
+            onFocus={(e) => {
+              lastTitleCaretRef.current = {
+                start: e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+                end: e.currentTarget.selectionEnd ?? e.currentTarget.value.length,
+              };
             }}
+            onSelect={(e) => {
+              lastTitleCaretRef.current = {
+                start: e.currentTarget.selectionStart ?? 0,
+                end: e.currentTarget.selectionEnd ?? 0,
+              };
+            }}
+            onMouseUp={(e) => {
+              lastTitleCaretRef.current = {
+                start: e.currentTarget.selectionStart ?? 0,
+                end: e.currentTarget.selectionEnd ?? 0,
+              };
+            }}
+            onKeyUp={(e) => {
+              lastTitleCaretRef.current = {
+                start: e.currentTarget.selectionStart ?? 0,
+                end: e.currentTarget.selectionEnd ?? 0,
+              };
+            }}
+            onKeyDown={(e) => {
+              lastTitleCaretRef.current = {
+                start: e.currentTarget.selectionStart ?? 0,
+                end: e.currentTarget.selectionEnd ?? 0,
+              };
+            }}
+            onChange={handleTitleChange}
             className="bq-no-drag min-w-0 flex-1 truncate bg-transparent text-[15px] font-semibold outline-none"
             style={{
               color: "var(--bq-text)",
@@ -628,9 +1040,74 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         </div>
       </header>
 
-      {saveError && !note.collapsed && <div role="alert" className="relative z-20 bg-amber-100 px-3 py-1 text-xs text-amber-950">{saveError}
-        <button type="button" className="bq-no-drag ml-2 underline" onClick={() => void flushPendingSave()}>立即重试</button>
-      </div>}
+      {/* Persistent save failure banner: stays visible until a retry actually succeeds */}
+      {saveError && !note.collapsed && (
+        <div
+          role="alert"
+          data-bq-save-error="true"
+          className="bq-no-drag relative z-20 flex items-center justify-between gap-2 bg-amber-100 px-3 py-1.5 text-xs text-amber-950"
+        >
+          <span className="min-w-0 flex-1">{saveError}</span>
+          <button
+            type="button"
+            disabled={retryingSave}
+            className="shrink-0 rounded bg-amber-900/10 px-2 py-0.5 font-medium underline hover:bg-amber-900/20 disabled:opacity-50 cursor-pointer"
+            onClick={() => void retrySave()}
+          >
+            {retryingSave ? "重试中..." : "立即重试"}
+          </button>
+        </div>
+      )}
+
+      {/* Uncommitted recovery draft banner: only shown when an actual draft exists on non-encrypted notes */}
+      {pendingRecoveryDraft && !note.locked && !note.collapsed && (
+        <div
+          role="status"
+          data-bq-recovery-banner="note"
+          className="bq-no-drag relative z-20 flex flex-wrap items-center justify-between gap-1.5 border-b px-3 py-1.5 text-[11px]"
+          style={{
+            borderColor: "var(--bq-border)",
+            background: "var(--bq-accent-soft)",
+            color: "var(--bq-text)",
+          }}
+        >
+          <span className="flex min-w-0 items-center gap-1 font-medium">
+            <FileDiff size={13} className="shrink-0" style={{ color: "var(--bq-accent)" }} />
+            <span className="truncate">发现未提交草稿（原文件未覆盖）</span>
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowRecoveryDrawer(true)}
+              className="rounded px-2 py-0.5 font-medium text-white transition hover:opacity-90 cursor-pointer"
+              style={{ background: "var(--bq-accent)" }}
+            >
+              对比 / 另存副本
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDiscardRecoveryDraft(pendingRecoveryDraft)}
+              className="rounded px-1.5 py-0.5 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer"
+            >
+              放弃
+            </button>
+          </div>
+        </div>
+      )}
+
+      {recoveryNotice && !note.collapsed && (
+        <div
+          role="status"
+          className="relative z-20 border-b px-3 py-1 text-[11px]"
+          style={{
+            borderColor: "var(--bq-border)",
+            background: "var(--bq-accent-soft)",
+            color: "var(--bq-accent)",
+          }}
+        >
+          {recoveryNotice}
+        </div>
+      )}
 
       {/* Click-outside dismiss layer for popovers */}
       {(showSkinPicker || showReminder) && !note.collapsed && (
@@ -803,6 +1280,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
               ))}
               {showTagInput && (
                 <input
+                  data-bq-local-input="true"
                   type="text"
                   value={tagDraft}
                   onChange={(e) => setTagDraft(e.target.value)}
@@ -832,23 +1310,74 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           <div className="relative z-10 min-h-0 flex-1 overflow-hidden">
             <NoteEditor
               key={note.id}
-              onImageTask={task=>{
-                imageTask.current=task;
-                void task.finally(()=>{if(imageTask.current===task) imageTask.current=null;});
+              onImageTask={(task) => {
+                imageTask.current = task;
+                void task.finally(() => {
+                  if (imageTask.current === task) imageTask.current = null;
+                });
               }}
               content={content}
               skin={note.skin}
               fontSize={note.font_size || 16}
               mode={mode}
               allNoteTitles={allNoteTitles}
+              caretRestore={caretRestore}
+              canUndo={historyMeta.canUndo}
+              canRedo={historyMeta.canRedo}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
               onChange={(next) => {
                 setContent(next);
                 scheduleContentSave(latestDraftRef.current.title, next);
               }}
+              onRecordChange={handleEditorRecordChange}
               onChangeFontSize={(sz) => void commitUpdate({ font_size: sz })}
               onOpenWikiLink={(t) => void handleOpenWikiLink(t)}
               onToggleMode={() => setMode((m) => (m === "edit" ? "preview" : "edit"))}
             />
+
+            {/* Bottom-right save status badge (only visible during state changes; persistent on failure until retry succeeds) */}
+            {saveError ? (
+              <button
+                type="button"
+                data-bq-save-status="error"
+                disabled={retryingSave}
+                onClick={() => void retrySave()}
+                title={saveError}
+                className="bq-no-drag absolute right-2.5 bottom-2 z-20 rounded-full border px-2 py-0.5 text-[11px] font-medium shadow-sm transition hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                style={{
+                  borderColor: "rgba(217, 119, 6, 0.45)",
+                  background: "var(--bq-bg)",
+                  color: "var(--bq-danger)",
+                }}
+              >
+                {retryingSave ? "重试中..." : "保存失败 · 重试"}
+              </button>
+            ) : saveState === "saving" ? (
+              <span
+                data-bq-save-status="saving"
+                className="pointer-events-none absolute right-2.5 bottom-2 z-20 rounded-full border px-2 py-0.5 text-[11px] opacity-80 shadow-xs"
+                style={{
+                  borderColor: "var(--bq-border)",
+                  background: "var(--bq-bg)",
+                  color: "var(--bq-text-muted)",
+                }}
+              >
+                保存中
+              </span>
+            ) : saveState === "saved" ? (
+              <span
+                data-bq-save-status="saved"
+                className="pointer-events-none absolute right-2.5 bottom-2 z-20 rounded-full border px-2 py-0.5 text-[11px] font-medium shadow-xs"
+                style={{
+                  borderColor: "var(--bq-border)",
+                  background: "var(--bq-bg)",
+                  color: "var(--bq-accent)",
+                }}
+              >
+                已保存
+              </span>
+            ) : null}
           </div>
 
           {/* Slim Bottom Status & Power-User Bar */}
@@ -986,7 +1515,9 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
               <button
                 type="button"
-                onClick={async () => { if (await saveBeforeLeaving()) setShowRevisions(true); }}
+                onClick={async () => {
+                  if (await saveBeforeLeaving()) setShowRevisions(true);
+                }}
                 title="历史版本回溯"
                 className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
               >
@@ -1024,15 +1555,43 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         </>
       )}
 
+      {/* Uncommitted Draft Recovery Diff Drawer */}
+      {showRecoveryDrawer && pendingRecoveryDraft && !note.locked && !note.collapsed && (
+        <DraftRecoveryDrawer
+          note={{ ...note, title, content }}
+          draft={pendingRecoveryDraft}
+          variant="drawer"
+          onRestoreToCurrent={handleRestoreRecoveryDraft}
+          onSaveAsCopy={handleSaveRecoveryDraftAsCopy}
+          onDiscard={handleDiscardRecoveryDraft}
+          onClose={() => setShowRecoveryDrawer(false)}
+        />
+      )}
+
       {/* Revision History Drawer */}
       {showRevisions && (
         <RevisionDrawer
           note={note}
           onRestored={(restored) => {
+            const caret: CaretSnapshot = {
+              mode: modeRef.current,
+              target: "body",
+              blockIndex: 0,
+              selectionStart: 0,
+              selectionEnd: 0,
+            };
+            recordHistoryStep(
+              { title: latestDraftRef.current.title, content: latestDraftRef.current.content, caret },
+              { title: restored.title, content: restored.content, caret },
+              "restore",
+              modeRef.current
+            );
             if (saveTimerRef.current) {
               window.clearTimeout(saveTimerRef.current);
               saveTimerRef.current = null;
             }
+            cancelPendingDraftCheckpoint();
+            setPendingRecoveryDraft(null);
             dirtyRef.current = false;
             latestDraftRef.current = { title: restored.title, content: restored.content };
             setTitle(restored.title);
@@ -1058,6 +1617,11 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           note={note}
           mode={lockModal}
           onSuccess={(updated) => {
+            if (updated.locked) {
+              cancelPendingDraftCheckpoint();
+              setPendingRecoveryDraft(null);
+              setShowRecoveryDrawer(false);
+            }
             setLockModal(null);
             onUpdated(updated);
           }}

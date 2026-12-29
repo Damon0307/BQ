@@ -146,7 +146,27 @@ export interface AppConfig {
   portable_dir: string;
   custom_fonts: CustomFontInfo[];
   welcome_unpinned_v1?: boolean;
+  hub_window?: HubWindowState | null;
   market?: MarketConfig;
+}
+
+export interface HubWindowState {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  maximized: boolean;
+  monitor_name?: string | null;
+  monitor_x?: number | null;
+  monitor_y?: number | null;
+}
+
+export interface RecoveryDraft {
+  note_id: string;
+  title: string;
+  content: string;
+  base_updated_at: string;
+  saved_at: string;
 }
 
 export type MarketSourceMode = "auto" | "tencent" | "sina" | "eastmoney";
