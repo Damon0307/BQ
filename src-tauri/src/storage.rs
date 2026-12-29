@@ -87,6 +87,8 @@ impl StorageEngine {
                 PRIMARY KEY (note_id, line_number)
             );
 
+            CREATE TABLE IF NOT EXISTS sealed_history(note_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS bq_migrations(name TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS note_revisions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 note_id TEXT NOT NULL,
@@ -184,7 +186,7 @@ impl StorageEngine {
         };
 
         engine.sync_from_disk()?;
-        engine.seed_welcome_notes_if_empty()?;
+        engine.upgrade_portable_data()?;
         engine.migrate_legacy_small_font_once();
         engine.migrate_unpin_starter_welcome_once();
         Ok(engine)
@@ -391,6 +393,36 @@ impl StorageEngine {
             }
         }
         Ok(synced)
+    }
+
+    fn upgrade_portable_data(&mut self) -> Result<(),String> {
+        let done: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bq_migrations WHERE name='portable_038')", [], |r|r.get(0)
+        ).map_err(|e|e.to_string())?;
+        if done { return Ok(()); }
+        if !self.paths.config_path.exists() { self.seed_welcome_notes_if_empty()?; }
+        let legacy = fs::read(&self.paths.config_path).ok()
+            .and_then(|raw|serde_json::from_slice::<serde_json::Value>(&raw).ok());
+        let tx = self.conn.unchecked_transaction().map_err(|e|e.to_string())?;
+        if let Some(rows) = legacy.as_ref().and_then(|v|v["watchlist"].as_array()) {
+            let mut existing = self.list_watchlist()?;
+            for row in rows {
+                let Some(raw) = row["symbol"].as_str() else { continue; };
+                let Ok(symbol) = crate::market::normalize_a_share_symbol(raw) else { continue; };
+                if existing.iter().any(|stock|stock.symbol==symbol) { continue; }
+                existing.push(self.add_watch_stock(&symbol,&symbol)?);
+                for (key,condition) in [("upper","price_gte"),("lower","price_lte")] {
+                    let Some(threshold) = row[key].as_f64().filter(|v|*v>0.0) else { continue; };
+                    self.upsert_price_alert(PriceAlertPayload {
+                        id: None, symbol:symbol.clone(), stock_name:symbol.clone(),
+                        condition:condition.into(), threshold, repeat_mode:"daily".into(),
+                        cooldown_minutes:60, note:String::new(), write_to_note:false, enabled:true
+                    })?;
+                }
+            }
+        }
+        tx.execute("INSERT INTO bq_migrations(name) VALUES('portable_038')",[]).map_err(|e|e.to_string())?;
+        tx.commit().map_err(|e|e.to_string())
     }
 
     fn seed_welcome_notes_if_empty(&mut self) -> Result<(), String> {
@@ -757,6 +789,7 @@ impl StorageEngine {
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM todos_index WHERE note_id = ?1", params![id])
             .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM sealed_history WHERE note_id=?1",[id]).map_err(|e|e.to_string())?;
         tx.execute("DELETE FROM note_revisions WHERE note_id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM reminders WHERE note_id = ?1", params![id])
@@ -887,7 +920,47 @@ impl StorageEngine {
         })
     }
 
+    fn read_history(&self, id: &str, pass: &str) -> Result<Vec<NoteRevision>, String> {
+        let sealed: Option<String> = self.conn.query_row(
+            "SELECT payload FROM sealed_history WHERE note_id=?1", [id], |r| r.get(0)
+        ).optional().map_err(|e| e.to_string())?;
+        match sealed {
+            None => self.plain_history(id),
+            Some(data) => serde_json::from_str(&decrypt_content(&data, pass)?).map_err(|e| e.to_string()),
+        }
+    }
+
+    // Keep the whole history in one envelope so Argon2 runs once per archive.
+    fn seal_history(&self, id: &str, pass: &str) -> Result<(), String> {
+        let rows = self.plain_history(id)?;
+        if rows.is_empty() { return Ok(()); }
+        let payload = encrypt_content(&serde_json::to_string(&rows).map_err(|e| e.to_string())?, pass)?;
+        self.conn.execute("INSERT INTO sealed_history(note_id,payload) VALUES(?1,?2)",
+            params![id,payload]).map_err(|e|e.to_string())?;
+        self.conn.execute("DELETE FROM note_revisions WHERE note_id=?1",[id]).map_err(|e|e.to_string())?;
+        Ok(())
+    }
+
+    fn atomic_history<T>(&mut self, f: impl FnOnce(&mut Self)->Result<T,String>) -> Result<T,String> {
+        self.conn.execute_batch("SAVEPOINT history_change").map_err(|e|e.to_string())?;
+        let result = f(self).and_then(|v| self.conn.execute_batch("RELEASE history_change")
+            .map(|_|v).map_err(|e|e.to_string()));
+        if result.is_err() {
+            let _ = self.conn.execute_batch("ROLLBACK TO history_change; RELEASE history_change");
+        }
+        result
+    }
+
     pub fn list_revisions(&self, note_id: &str) -> Result<Vec<NoteRevision>, String> {
+        let note = self.get_raw_note(note_id)?.ok_or("便签不存在")?;
+        if note.locked {
+            let password = self.unlocked_passwords.get(note_id).ok_or("请先解锁便签")?;
+            return self.read_history(note_id, password);
+        }
+        self.plain_history(note_id)
+    }
+
+    fn plain_history(&self, note_id: &str) -> Result<Vec<NoteRevision>, String> {
         let mut stmt = self
             .conn
             .prepare(
@@ -905,27 +978,12 @@ impl StorageEngine {
                 })
             })
             .map_err(|e| e.to_string())?;
-        Ok(rows.flatten().collect())
+        rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
     }
 
     pub fn restore_revision(&mut self, note_id: &str, revision_id: i64) -> Result<Note, String> {
-        let rev: NoteRevision = self
-            .conn
-            .query_row(
-                "SELECT id, note_id, title, content, created_at FROM note_revisions WHERE id = ?1 AND note_id = ?2",
-                params![revision_id, note_id],
-                |row| {
-                    Ok(NoteRevision {
-                        id: row.get(0)?,
-                        note_id: row.get(1)?,
-                        title: row.get(2)?,
-                        content: row.get(3)?,
-                        created_at: row.get(4)?,
-                    })
-                },
-            )
-            .map_err(|_| "未找到指定的历史版本".to_string())?;
-
+        let rev = self.list_revisions(note_id)?.into_iter()
+            .find(|r| r.id == revision_id && r.note_id == note_id).ok_or("未找到指定的历史版本")?;
         self.update_note(NoteUpdatePayload {
             id: note_id.to_string(),
             title: Some(rev.title),
@@ -957,7 +1015,10 @@ impl StorageEngine {
             note.content = encrypt_content(&note.content, password)?;
             note.locked = true;
             note.updated_at = Utc::now().to_rfc3339();
-            self.write_and_index_note(note.clone(), false)?;
+            self.atomic_history(|engine| {
+                engine.seal_history(note_id, password)?;
+                engine.write_and_index_note(note.clone(), false)
+            })?;
         }
         self.unlocked_passwords.remove(note_id);
         self.unlocked_at.remove(note_id);
@@ -981,6 +1042,7 @@ impl StorageEngine {
             return Ok(self.present_note(note));
         }
         let plaintext = decrypt_content(&note.content, password)?;
+        self.atomic_history(|engine| engine.seal_history(note_id, password))?;
         self.unlocked_passwords
             .insert(note_id.to_string(), password.to_string());
         self.unlocked_at
@@ -1216,9 +1278,18 @@ impl StorageEngine {
             note.content = plaintext;
             note.locked = false;
             note.updated_at = Utc::now().to_rfc3339();
+            let rows = self.read_history(note_id, password)?;
+            let saved = self.atomic_history(|engine| {
+                for row in rows {
+                    let hash = content_hash(&format!("{}\n{}", row.title, row.content));
+                    engine.conn.execute("INSERT OR IGNORE INTO note_revisions(id,note_id,title,content,content_hash,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
+                        params![row.id,note_id,row.title,row.content,hash,row.created_at]).map_err(|e|e.to_string())?;
+                }
+                engine.conn.execute("DELETE FROM sealed_history WHERE note_id=?1",[note_id]).map_err(|e|e.to_string())?;
+                engine.write_and_index_note(note, false)
+            })?;
             self.unlocked_passwords.remove(note_id);
             self.unlocked_at.remove(note_id);
-            let saved = self.write_and_index_note(note, false)?;
             return Ok(self.present_note(saved));
         }
         Ok(self.present_note(note))
@@ -1740,7 +1811,7 @@ impl StorageEngine {
         // search index never loses a note while the main row exists.
         let tx = self
             .conn
-            .transaction()
+            .savepoint()
             .map_err(|e| format!("开启写入事务失败: {e}"))?;
 
         tx.execute(
@@ -2333,6 +2404,23 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn upgrade_old_watchlist_once_and_preserve_empty_library() {
+        let root = tempdir().unwrap();
+        let open = || StorageEngine::open(Some(root.path().to_path_buf())).unwrap();
+        let paths = PortablePaths::resolve(Some(root.path().to_path_buf())).unwrap();
+        let mut config = serde_json::to_value(AppConfig::default()).unwrap();
+        config["watchlist"] = serde_json::json!([{"symbol":"sh600519","upper":23.5,"lower":20.0}]);
+        fs::write(&paths.config_path, config.to_string()).unwrap();
+        let db = open();
+        assert_eq!(db.list_watchlist().unwrap().len(),1);
+        assert_eq!(db.list_price_alerts().unwrap().len(),2);
+        drop(db);
+        let db = open();
+        assert_eq!(db.list_price_alerts().unwrap().len(),2);
+        assert!(db.list_notes(false).unwrap().is_empty());
+    }
+
+    #[test]
     fn hybrid_storage_full_lifecycle() {
         let tmp = tempdir().unwrap();
         let mut engine = StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
@@ -2376,10 +2464,13 @@ mod tests {
         let restored = engine.restore_revision(&created.id, oldest.id).unwrap();
         assert!(restored.content.contains("- [ ] 购买宣纸"));
 
+        let expected = serde_json::to_value(engine.list_revisions(&created.id).unwrap()).unwrap();
         // Encrypt / unlock / remove lock
         let locked = engine.lock_note(&created.id, "ink-2026").unwrap();
         assert!(locked.locked);
         assert!(!locked.is_unlocked);
+        assert!(engine.list_revisions(&created.id).is_err());
+        assert!(engine.plain_history(&created.id).unwrap().is_empty());
         let disk_locked = fs::read_to_string(&locked.file_path).unwrap();
         assert!(disk_locked.contains("BQ-ENCRYPTED-V1"));
         assert!(!disk_locked.contains("采菊东篱下"));
@@ -2389,6 +2480,9 @@ mod tests {
         assert!(unlocked.is_unlocked);
         assert!(unlocked.content.contains("采菊东篱下"));
 
+        assert_eq!(serde_json::to_value(engine.list_revisions(&created.id).unwrap()).unwrap(),expected);
+        engine.remove_note_lock(&created.id,"ink-2026").unwrap();
+        assert_eq!(serde_json::to_value(engine.list_revisions(&created.id).unwrap()).unwrap(),expected);
         // Backup zip creation
         let backup = engine.create_backup_zip().unwrap();
         assert!(Path::new(&backup.path).exists());

@@ -135,6 +135,7 @@ export interface AppConfig {
   show_lunar_calendar: boolean;
   workspaces: string[];
   active_workspace: string;
+  break_reminder_enabled?: boolean;
   auto_start: boolean;
   clipboard_monitor_enabled: boolean;
   clipboard_max_items: number;

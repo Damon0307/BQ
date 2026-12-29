@@ -309,6 +309,17 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  if (hash === "#break-reminder") {
+    return <section className="h-screen border border-[#a8c5bb] bg-[#f2faf7] px-5 py-4 text-[#173f38]">
+      <header className="flex items-center justify-between text-xs">
+        <strong>BQ · 喝水活动提醒</strong>
+        <button aria-label="关闭提醒" className="cursor-pointer rounded p-1 hover:bg-black/10"
+          onClick={() => void api.closeCurrentWindow()}><X size={16}/></button>
+      </header>
+      <p className="mt-2 text-sm leading-6">喝口水，起身走一走，放松一下肩颈。</p>
+    </section>;
+  }
+
   if (hash.startsWith("#note/")) {
     const id = hash.slice("#note/".length);
     return <StandaloneNoteView noteId={id} />;

@@ -262,6 +262,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        .manage(Mutex::new(reminder::BreakClock::new(init_cfg.break_reminder_enabled)))
         .manage(app_state)
         .setup(move |app| {
             let handle = app.handle().clone();

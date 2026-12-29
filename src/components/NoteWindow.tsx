@@ -21,6 +21,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isTauriRuntime } from "../lib/api";
 import { SerialTaskQueue } from "../lib/asyncQueue";
 import { renderNoteCardPngDataUrl } from "../lib/exportCard";
@@ -96,6 +97,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const dockTimerRef = useRef<number | null>(null);
   const fontTimerRef = useRef<number | null>(null);
   const opacityTimerRef = useRef<number | null>(null);
+  const closing = useRef(false);
+  const [saveError, setSaveError] = useState("");
   const dirtyRef = useRef(false);
   const lastNoteIdRef = useRef(note.id);
   const noteIdRef = useRef(note.id);
@@ -122,8 +125,17 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     saveQueue.enqueue(async () => {
       try {
         const updated = await api.updateNote({ id: targetNoteId, ...patch });
+        if (targetNoteId === noteIdRef.current && patch.content !== undefined &&
+            patch.content === latestDraftRef.current.content && patch.title === latestDraftRef.current.title) {
+          dirtyRef.current = false;
+          setSaveError("");
+        }
         notify(updated);
       } catch (err) {
+        if (targetNoteId === noteIdRef.current && (patch.title !== undefined || patch.content !== undefined)) {
+          dirtyRef.current = true;
+          setSaveError("草稿尚未保存，请检查便签是否已解锁、目录是否可写，再重试。");
+        }
         console.error("Failed to update note:", err);
       }
     });
@@ -361,10 +373,9 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const handleSinkCompletedTodos = async () => {
     const sorted = sortCompletedTodosToBottom(content);
     if (sorted !== content) {
-      latestDraftRef.current = { title, content: sorted };
-      dirtyRef.current = false;
       setContent(sorted);
-      await commitUpdate({ content: sorted });
+      scheduleContentSave(title, sorted);
+      await flushPendingSave();
     }
   };
 
@@ -402,28 +413,37 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     }
   };
 
+  const saveBeforeLeaving = async () => {
+    await flushPendingSave();
+    await saveQueue.onIdle();
+    return !dirtyRef.current && saveQueue.pendingCount === 0;
+  };
+
   const handleClose = async () => {
+    if (closing.current) return;
+    closing.current = true;
     try {
-      // Await the queued save so closing the window does not drop the last ~420ms of typing.
-      await Promise.race([
-        flushPendingSave(),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
-      ]);
-    } catch {
-      // never block closing on save failure
-    }
-    if (isStandaloneWindow && isTauriRuntime()) {
-      await api.closeCurrentWindow();
-    } else {
-      onClosePreview?.();
+      if (!(await saveBeforeLeaving())) return;
+      if (isStandaloneWindow && isTauriRuntime()) await api.closeCurrentWindow();
+      else onClosePreview?.();
+    } finally {
+      closing.current = false;
     }
   };
 
+  useEffect(() => {
+    if (!isStandaloneWindow || !isTauriRuntime()) return;
+    let active = true;
+    const off = getCurrentWindow().onCloseRequested(event => {
+      if (!active) return;
+      event.preventDefault();
+      void handleClose();
+    });
+    return () => { active = false; void off.then(fn => fn()); };
+  }, [note.id, isStandaloneWindow]);
+
   const handleDelete = async () => {
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
+    if (!(await saveBeforeLeaving())) return;
     try {
       await api.softDeleteNote(note.id);
       dirtyRef.current = false;
@@ -472,7 +492,9 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           borderBottom: "1px solid var(--bq-border)",
         }}
         onMouseDown={handleHeaderMouseDown}
-        onDoubleClick={handleToggleCollapse}
+        onDoubleClick={(e) => {
+          if (!(e.target as Element).closest(".bq-no-drag, button, input")) handleToggleCollapse();
+        }}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {note.pinned && pinSealText !== "钉" ? (
@@ -595,6 +617,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           </button>
         </div>
       </header>
+
+      {saveError && !note.collapsed && <div role="alert" className="relative z-20 bg-amber-100 px-3 py-1 text-xs text-amber-950">{saveError}</div>}
 
       {/* Click-outside dismiss layer for popovers */}
       {(showSkinPicker || showReminder) && !note.collapsed && (
@@ -945,7 +969,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
               <button
                 type="button"
-                onClick={() => setShowRevisions(true)}
+                onClick={async () => { if (await saveBeforeLeaving()) setShowRevisions(true); }}
                 title="历史版本回溯"
                 className="rounded p-1 transition hover:bg-black/10 cursor-pointer"
               >
@@ -954,7 +978,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  if (!(await saveBeforeLeaving())) return;
                   if (!note.locked) {
                     setLockModal("set-lock");
                   } else if (note.is_unlocked) {

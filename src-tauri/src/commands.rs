@@ -673,6 +673,9 @@ pub async fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig,
             }
         };
 
+        if saved.break_reminder_enabled != prev.break_reminder_enabled {
+            crate::reminder::configure_break(&app, saved.break_reminder_enabled);
+        }
         if saved.auto_start != prev.auto_start {
             let _ = set_windows_autostart(saved.auto_start);
         }

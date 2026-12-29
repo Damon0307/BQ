@@ -577,7 +577,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         onMouseDown={(e) => void startWindowDragSafely(e)}
       >
         <div className="flex items-center gap-3">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.7" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.8" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -603,7 +603,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.7 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.8 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -1189,6 +1189,21 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
           {tab === "reminders" && (
             <div className="space-y-3.5">
+              {config && (
+                <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border p-4"
+                  style={{background:"var(--bq-surface)", borderColor:"var(--bq-border)"}}>
+                  <span className="space-y-1">
+                    <strong className="block text-sm">喝水活动提醒</strong>
+                    <span className="block text-xs leading-5 opacity-75">
+                      开启后，BQ 每运行 60 分钟提醒你喝水、起身活动。弹窗 12 秒后自动消失。
+                    </span>
+                  </span>
+                  <input type="checkbox" role="switch" aria-label="喝水活动提醒"
+                    checked={config.break_reminder_enabled ?? false}
+                    onChange={(e) => void handleUpdateConfig({break_reminder_enabled:e.target.checked})}
+                    className="h-5 w-5 shrink-0 accent-[var(--bq-accent)]" />
+                </label>
+              )}
               <div className="text-sm opacity-75">
                 可在任意便签标题栏点击铃铛设置单次/每天/工作日/每周定时提醒。
               </div>
@@ -1197,7 +1212,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   className="rounded-xl border border-dashed py-14 text-center text-sm opacity-60"
                   style={{ borderColor: "var(--bq-border)" }}
                 >
-                  暂无定时提醒。
+                  暂无便签定时提醒。
                 </div>
               ) : (
                 <div className="space-y-2.5">

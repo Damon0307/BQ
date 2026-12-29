@@ -55,6 +55,23 @@ jobs:
           Copy-Item "README.md" "$outDir/使用说明.md"
           Compress-Archive -Path "$outDir/*" -DestinationPath "BQ-portable-win64.zip" -Force
 
+      - name: Verify portable executable and print SHA256
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath "src-tauri/target/release/BQ.exe"
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          Write-Host "BQ.exe version $($exe.VersionInfo.FileVersion)"
+          if (-not $exe.VersionInfo.FileVersion.StartsWith($version)) { throw "Unexpected executable version" }
+          Write-Host "BQ.exe SHA256 $((Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash)"
+
+      - name: Upload standalone BQ.exe
+        uses: actions/upload-artifact@v7
+        with:
+          path: src-tauri/target/release/BQ.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload Windows Portable Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -72,6 +89,7 @@ jobs:
             Windows 绿色便携包（解压后直接双击 `BQ.exe` 运行，全部数据存放在同级 `./data/` 目录，老版本直接覆盖 `BQ.exe` 无损升级）。
 
             - 提交记录：`${{ github.sha }}`
+            - **v0.3.8** 修复便签关闭与升级兼容性，定时提醒页可开启喝水活动提醒。
             - **v0.3.7 新增「自命不凡」A 股低调盯盘与自定义价格提醒**：
               - 管理中心左侧栏新增 **`自命不凡`** 页签（克制融入现有 4 套皮肤，不新增悬浮窗、不浮夸、可随老板键一键隐藏）
               - **三源主备自动容灾**：内置 **腾讯财经 / 新浪财经 / 东方财富** 三个 A 股（沪/深/北交所及指数）行情源，支持自动故障转移、手动锁定源与连通性测速（延迟 ms 展示）
@@ -85,5 +103,7 @@ jobs:
               - **全按钮稳定性与容错加固**：补全剪贴板/提醒/回收站/历史版本/截图贴图/行内计算器与图片加载的错误兜底提示；截图覆盖层增加右上角 `取消 (Esc)` 按钮与高 DPI 逻辑像素换算；字号/透明度/印章输入加入防抖避免高频写盘；配置保存仅在对应项变化时重刷自启动或全局热键；老板键与平铺布局边界修正；修正浮层 `top-[44px]` 像素对齐，避免界面缩放后遮挡关闭按钮
             - 内置 4 套清爽无卡顿皮肤：**青瓦炊烟**（默认 · 5 色 + 4 款田园意象）、**雪域圣山**（3 款高原天色 + 4 款西藏雪山景致）、极简雾白、暗夜护眼
             - 完整效率功能：日历时间轴视图、16px 舒适大字与全局界面缩放、窗口坐标多屏防跑偏记忆、桌面一键靠右/网格平铺、桌面分组/工作区切换、全局快速捕获条 (`Alt+Shift+Space`)、高清皮肤卡片长图导出 (`./data/exports/`)、行内计算器与折叠态待办摘要、加密便签闲置自动重锁、`[[便签双链]]` 自动补全与互跳。
-          files: BQ-portable-win64.zip
+          files: |
+            BQ-portable-win64.zip
+            src-tauri/target/release/BQ.exe
           make_latest: true

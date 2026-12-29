@@ -244,6 +244,8 @@ pub struct AppConfig {
     pub workspaces: Vec<String>,
     #[serde(default = "default_active_workspace")]
     pub active_workspace: String,
+    #[serde(default)]
+    pub break_reminder_enabled: bool,
     pub auto_start: bool,
     pub clipboard_monitor_enabled: bool,
     pub clipboard_max_items: usize,
@@ -276,6 +278,7 @@ impl Default for AppConfig {
             show_lunar_calendar: true,
             workspaces: default_workspaces(),
             active_workspace: default_active_workspace(),
+            break_reminder_enabled: false,
             auto_start: false,
             clipboard_monitor_enabled: true,
             clipboard_max_items: 100,
