@@ -2557,6 +2557,14 @@ impl StorageEngine {
         Ok(drafts)
     }
 
+    pub fn check_recovery(&self,id:&str,expected:&RecoveryDraft,restore:bool)->Result<(),String>{
+        if self.get_recovery_draft(id)?.as_ref()!=Some(expected){return Err("草稿已更新，请重新打开对比".into());}
+        if restore && self.get_raw_note(id)?.ok_or("原便签不存在")?.updated_at!=expected.base_updated_at {
+            return Err("原便签已变化，请另存为副本后核对".into());
+        }
+        Ok(())
+    }
+
     pub fn clear_recovery_draft(&self, note_id: &str) -> Result<(), String> {
         let Some(path) = self.draft_path_for(note_id) else {
             return Ok(());
@@ -3018,6 +3026,20 @@ mod tests {
         engine.save_config(&cfg).unwrap();
         let reloaded = engine.load_config();
         assert_eq!(reloaded.default_font_size, cfg.default_font_size);
+    }
+
+    #[test]
+    fn stale_checkpoint_is_rejected() {
+        let tmp=tempdir().unwrap();
+        let mut db=StorageEngine::open(Some(tmp.path().to_path_buf())).unwrap();
+        let id=db.create_note(None,Some("标题".into()),Some("原文".into())).unwrap().id;
+        db.save_recovery_draft(&id,"标题","早").unwrap();
+        let first=db.get_recovery_draft(&id).unwrap().unwrap();
+        db.check_recovery(&id,&first,true).unwrap();
+        db.save_recovery_draft(&id,"标题","晚").unwrap();
+        assert!(db.check_recovery(&id,&first,true).is_err());
+        assert!(db.check_recovery(&id,&first,false).is_err());
+        assert_eq!(db.get_recovery_draft(&id).unwrap().unwrap().content,"晚");
     }
 
     #[test]

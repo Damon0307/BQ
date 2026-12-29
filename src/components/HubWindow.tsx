@@ -280,15 +280,14 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       id: draft.note_id,
       title: draft.title,
       content: draft.content,
-    });
-    await api.clearRecoveryDraft(draft.note_id);
+    }, draft);
     setInspectingDraft(null);
     await refreshAll();
     showToast("已恢复未提交草稿到原便签");
   };
 
   const handleSaveRecoveryDraftAsCopy = async (draft: RecoveryDraft) => {
-    const copy = await api.saveRecoveryDraftAsCopy(draft.note_id, true);
+    const copy = await api.saveRecoveryDraftAsCopy(draft.note_id, true, draft);
     setInspectingDraft(null);
     await refreshAll();
     if (!isTauriRuntime() && onOpenNoteInPreview) {
@@ -298,7 +297,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   };
 
   const handleDiscardRecoveryDraft = async (draft: RecoveryDraft) => {
-    await api.clearRecoveryDraft(draft.note_id);
+    await api.clearRecoveryDraft(draft.note_id, draft);
     setInspectingDraft(null);
     await refreshAll();
     showToast("已放弃该未提交草稿");
@@ -649,7 +648,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.12" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.13" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -675,7 +674,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.12 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.13 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>

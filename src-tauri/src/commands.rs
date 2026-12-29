@@ -83,7 +83,7 @@ pub async fn create_note(
 }
 
 #[tauri::command]
-pub async fn update_note(app: AppHandle, payload: NoteUpdatePayload) -> Result<Note, String> {
+pub async fn update_note(app: AppHandle, payload: NoteUpdatePayload, expected: Option<RecoveryDraft>) -> Result<Note, String> {
     run_blocking(move || {
         let pinned_changed = payload.pinned;
         let click_through_changed = payload.click_through;
@@ -93,6 +93,7 @@ pub async fn update_note(app: AppHandle, payload: NoteUpdatePayload) -> Result<N
         let updated = {
             let state = app.state::<AppState>();
             let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
+            if let Some(draft) = expected { guard.check_recovery(&note_id, &draft, true)?; }
             guard.update_note(payload)?
         };
 
@@ -1104,10 +1105,11 @@ pub async fn save_recovery_draft(
 }
 
 #[tauri::command]
-pub async fn clear_recovery_draft(app: AppHandle, note_id: String) -> Result<(), String> {
+pub async fn clear_recovery_draft(app: AppHandle, note_id: String, expected: RecoveryDraft) -> Result<(), String> {
     run_blocking(move || {
         let state = app.state::<AppState>();
         let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.check_recovery(&note_id, &expected, false)?;
         guard.clear_recovery_draft(&note_id)
     })
     .await
@@ -1115,6 +1117,7 @@ pub async fn clear_recovery_draft(app: AppHandle, note_id: String) -> Result<(),
 
 #[tauri::command]
 pub async fn save_recovery_draft_as_copy(
+    expected: RecoveryDraft,
     app: AppHandle,
     note_id: String,
     open_window: Option<bool>,
@@ -1123,6 +1126,7 @@ pub async fn save_recovery_draft_as_copy(
         let copy = {
             let state = app.state::<AppState>();
             let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.check_recovery(&note_id, &expected, false)?;
             guard.save_recovery_draft_as_copy(&note_id)?
         };
         if open_window.unwrap_or(true) {

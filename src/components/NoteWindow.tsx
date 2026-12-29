@@ -204,7 +204,10 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
   // Persist an isolated recovery checkpoint ONLY for non-encrypted notes (hard security rule:
   // encrypted notes MUST NEVER write plaintext drafts to disk even while unlocked in memory).
+  const [checkpointWarning, setCheckpointWarning] = useState(false);
+  const checkpointGeneration = useRef(0);
   const scheduleRecoveryDraft = (targetId: string, nextTitle: string, nextContent: string) => {
+    const generation = ++checkpointGeneration.current;
     if (noteLockedRef.current) {
       cancelPendingDraftCheckpoint();
       return;
@@ -217,7 +220,19 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       draftTimerRef.current = null;
       draftSinceRef.current = null;
       if (noteLockedRef.current || noteIdRef.current !== targetId) return;
-      void api.saveRecoveryDraft(targetId, nextTitle, nextContent).catch(() => {});
+      void saveQueue.enqueue(async () => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (noteLockedRef.current || targetId !== noteIdRef.current || generation !== checkpointGeneration.current) return;
+          try {
+            await api.saveRecoveryDraft(targetId, nextTitle, nextContent);
+            setCheckpointWarning(false);
+            return;
+          } catch {
+            if (attempt === 2) setCheckpointWarning(true);
+            else await new Promise(resolve => setTimeout(resolve, 60 * (attempt+1)));
+          }
+        }
+      });
     }, delay);
   };
 
@@ -246,6 +261,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
           dirtyRef.current = false;
           setSaveError("");
           setRetryingSave(false);
+          ++checkpointGeneration.current;
+          setCheckpointWarning(false);
           setSaveState("saved");
           cancelPendingDraftCheckpoint();
           if (savedHideTimerRef.current) window.clearTimeout(savedHideTimerRef.current);
@@ -618,6 +635,9 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   ]);
 
   const handleRestoreRecoveryDraft = async (draft: RecoveryDraft) => {
+    if (dirtyRef.current || saveQueue.pendingCount) throw new Error("当前便签还有修改，请先保存或另存草稿");
+    const restored = await saveQueue.enqueue(() => api.updateNote({id:note.id,title:draft.title,content:draft.content},draft));
+    if (noteIdRef.current !== note.id) return;
     const prevTitle = latestDraftRef.current.title;
     const prevContent = latestDraftRef.current.content;
     const caret: CaretSnapshot = {
@@ -637,15 +657,16 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     setContent(draft.content);
     latestDraftRef.current = { title: draft.title, content: draft.content };
     dirtyRef.current = false;
-    await commitUpdate({ title: draft.title, content: draft.content });
-    await api.clearRecoveryDraft(note.id).catch(() => {});
+    onUpdated(restored);
+    setSaveError("");
+    setSaveState("saved");
     setPendingRecoveryDraft(null);
     setShowRecoveryDrawer(false);
     showTransientNotice("已恢复未提交草稿");
   };
 
   const handleSaveRecoveryDraftAsCopy = async (_draft: RecoveryDraft) => {
-    const copy = await api.saveRecoveryDraftAsCopy(note.id, true);
+    const copy = await api.saveRecoveryDraftAsCopy(note.id, true, _draft);
     setPendingRecoveryDraft(null);
     setShowRecoveryDrawer(false);
     showTransientNotice("已另存为副本，原便签未改动");
@@ -655,7 +676,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   };
 
   const handleDiscardRecoveryDraft = async (_draft: RecoveryDraft) => {
-    await api.clearRecoveryDraft(note.id);
+    await api.clearRecoveryDraft(note.id, _draft);
     setPendingRecoveryDraft(null);
     setShowRecoveryDrawer(false);
   };
@@ -1040,6 +1061,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         </div>
       </header>
 
+      {checkpointWarning && !note.locked && !note.collapsed && <div role="alert" className="relative z-20 bg-amber-100 text-amber-950 px-3 py-1 text-xs">恢复草稿写入失败，请先确认便签已保存再退出。</div>}
       {/* Persistent save failure banner: stays visible until a retry actually succeeds */}
       {saveError && !note.collapsed && (
         <div
