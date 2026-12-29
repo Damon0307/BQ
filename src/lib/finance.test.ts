@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {balance,cents,upper,tax,occurrence,type Row} from "./finance";
+import {readRows,validDay,balance,cents,upper,tax,occurrence,type Row} from "./finance";
 it("adds exact cents and rejects malformed amounts",()=>{
  expect(cents("0.1")+cents("0.20")).toBe(30n);
  for(const n of ["-","0.001","1,2","1e6"])expect(()=>cents(n)).toThrow();
@@ -18,4 +18,11 @@ it("preserves month-end anchor",()=>{
  expect(occurrence(r)).toBe("2028-02-29");
  r.completed.push("2028-02-29");
  expect(occurrence(r)).toBe("2028-03-31");
+});
+it("rejects duplicate identifiers and invalid calendar dates",()=>{
+ const r={id:"one",kind:"ledger",title:"测试",date:"2028-02-29",amount:"10",party:"A",status:"应收",memo:"",code:"",file:"",asset:"",checklist:"",completed:[],payments:[],archived:false};
+ expect(readRows(JSON.stringify([r]))).toEqual([r]);
+ expect(()=>readRows(JSON.stringify([r,r]))).toThrow();
+ expect(()=>readRows(JSON.stringify([{...r,checklist:null}]))).toThrow();
+ expect(validDay("2027-02-29")).toBe(false);
 });

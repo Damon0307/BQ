@@ -55,3 +55,28 @@ export function csv(rows:Row[]){
  return "\ufeff"+[["摘要","往来单位或经办人","状态或方向","日期","金额","余额","单号","附件","补件清单","备注","分次收付","完成记录"],...rows.map(r=>
  [r.title,r.party,r.status,occurrence(r),r.amount,r.kind==="ledger"?fmt(balance(r)):"",r.code,r.file,r.checklist,r.memo,r.payments.map(p=>[p.date,p.value,p.note].join(" ")).join("\n"),r.completed.join(" ")])].map(row=>row.map(quote).join(",")).join("\r\n");
 }
+
+export function validDay(value:string){
+ if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+ const date=new Date(value+"T00:00:00Z");
+ return Number.isFinite(date.valueOf()) && date.toISOString().slice(0,10)===value;
+}
+
+// Refuse the entire snapshot before exposing any partial totals or allowing saves.
+export function readRows(text:string):Row[]{
+ const rows:Row[]=JSON.parse(text);
+ const ids=new Set<string>();
+ if(!Array.isArray(rows))throw Error("台账格式异常");
+ for(const r of rows){
+  if(!r||![r.id,r.kind,r.title,r.party,r.amount,r.status,r.memo,r.code,r.asset,r.file,r.checklist].every(v=>typeof v==="string")||
+    !r.id||ids.has(r.id)||!["ledger","cycles","tasks","docs"].includes(r.kind)||
+    !validDay(r.date)||typeof r.archived!=="boolean"||
+    !Array.isArray(r.completed)||!r.completed.every(validDay)||
+    !Array.isArray(r.payments)||!r.payments.every(p=>p&&validDay(p.date)&&typeof p.note==="string"&&typeof p.value==="string"&&cents(p.value)>0n)||
+    (r.kind==="ledger"&&(!["应收","应付"].includes(r.status)||cents(r.amount)<=0n))||
+    (r.kind==="cycles"&&!["每日","每周","每月","每季","每年"].includes(r.status))||balance(r)<0n)
+   throw Error("台账记录异常，请检查 finance.json 或备份");
+  ids.add(r.id);
+ }
+ return rows;
+}

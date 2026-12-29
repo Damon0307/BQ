@@ -148,7 +148,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     } catch { showToast("窗口大小调整失败，请重试"); }
   };
   const [dueCounts, setDueCounts] = useState<Record<string,number>>({});
-  const [tab, setTab] = useState<HubTab>("tasks");
+  const [tab, setTab] = useState<HubTab>("notes");
   const [notes, setNotes] = useState<Note[]>([]);
   const [trashNotes, setTrashNotes] = useState<Note[]>([]);
   const [todos, setTodos] = useState<TodoItem[]>([]);
@@ -569,7 +569,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
-          <VermilionSeal char={sealChar} title="BQ 财务便签 v0.4.0" />
+          <VermilionSeal char={sealChar} title="BQ 财务便签 v0.4.1" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -595,7 +595,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.4.0 财务便签 · 独立 Markdown + SQLite 索引"}
+                : "v0.4.1 财务便签 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -786,7 +786,6 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         >
           <nav className="space-y-1.5 text-sm">
             {[
-              ...financeTabs.map(item => ({ ...item, badge: dueCounts[item.id] ?? 0 })),
               { id: "notes" as HubTab, label: "全部便签", icon: StickyNote, badge: notes.length },
               {
                 id: "calendar" as HubTab,
@@ -812,6 +811,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 icon: Bell,
                 badge: reminders.filter((r) => r.enabled).length,
               },
+              ...financeTabs.map(item => ({ ...item, badge: dueCounts[item.id] ?? 0 })),
               {
                 id: "trash" as HubTab,
                 label: "回收站",

@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {ClipboardList,Wallet,Calculator,CalendarCheck,Files} from "lucide-react";
 import {invoke} from "@tauri-apps/api/core";
 import {api,isTauriRuntime} from "../lib/api";
-import {balance,cents,closed,csv,fmt,localDay,occurrence,tax,upper,type Kind,type Row} from "../lib/finance";
+import {readRows,validDay,balance,cents,closed,csv,fmt,localDay,occurrence,tax,upper,type Kind,type Row} from "../lib/finance";
 import "./finance.css";
 export type Section=Kind|"calc";
 export const financeTabs=[
@@ -60,15 +60,14 @@ export function Finance({section,onCounts}:{section?:Section;onCounts:(counts:Re
  const [draft,D]=useState<Row|null>(null),[pay,P]=useState(""),[when,W]=useState(localDay()),[note,N]=useState("");
  const [preview,Preview]=useState(""),[file,FilePick]=useState<File|null>(null);
  const lock=useRef(false);
+ const fileInput=useRef<HTMLInputElement>(null);
  useEffect(()=>{
   let active=true;
-  read().then(s=>{
+  Promise.resolve().then(read).then(s=>{
    if(!active)return;
-   const data:Row[]=JSON.parse(s);
-   if(!Array.isArray(data)||data.some(r=>!r||!Object.hasOwn(options,r.kind)||!Array.isArray(r.payments)||!Array.isArray(r.completed)||!r.id||!r.date))throw Error("台账格式异常，请从备份检查 finance.json");
-   data.forEach(r=>balance(r));
+   const data=readRows(s);
    raw.current=s;setRows(data);Ready(true);
-  }).catch(e=>ErrorText(msg(e)));
+  }).catch(e=>{if(active)ErrorText("台账读取失败，已暂停写入。"+msg(e))});
   const id=setInterval(()=>T(localDay()),30000);
   return ()=>{active=false;clearInterval(id)};
  },[]);
@@ -82,19 +81,21 @@ export function Finance({section,onCounts}:{section?:Section;onCounts:(counts:Re
  }
  async function save(r:Row){
   const next=[r,...rows.filter(x=>x.id!==r.id)],text=JSON.stringify(next);
+  readRows(text);
   if(isTauriRuntime())await invoke("finance_save",{previous:raw.current,next:text});
   else localStorage.setItem(key,text);
   raw.current=text;setRows(next);if(!draft||draft.kind===r.kind)edit(null);Info("已保存");
  }
  async function submit(d:Row){
   const r={...d,title:d.title.trim(),party:d.party.trim(),code:d.code.trim()};
-  if(!r.title||!r.date||r.date<"1900-01-01"||r.date>"9999-12-31")throw Error("请填写摘要和有效日期");
+  if(!r.title||!validDay(r.date)||r.date<"1900-01-01"||r.date>"9999-12-31")throw Error("请填写摘要和有效日期");
   if(r.amount)r.amount=fmt(cents(r.amount)).replaceAll(",","");
   if(r.amount&&cents(r.amount)<0n)throw Error("金额不能为负数");
   if(r.kind==="ledger"){
    if(!r.party||cents(r.amount||"0")<=0n)throw Error("请填写往来单位和正数金额");
+   if(note.trim()&&!pay.trim())throw Error("已填写收付说明，请补充本次金额");
    if(pay){
-    if(!when||cents(pay)<=0n)throw Error("请填写收付日期和正数金额");
+    if(!validDay(when)||cents(pay)<=0n)throw Error("请填写收付日期和正数金额");
     r.payments=[...r.payments,{value:fmt(cents(pay)).replaceAll(",",""),date:when,note}];
    }
    if(balance(r)<0n)throw Error("累计收付超过总金额，请核对");
@@ -122,7 +123,8 @@ export function Finance({section,onCounts}:{section?:Section;onCounts:(counts:Re
     counts[r.kind]=(counts[r.kind]??0)+1;
   onCounts(counts);
  },[rows,today,onCounts]);
- if(!section)return null;
+ const calculator=<div hidden={section!=="calc"} className="mf" key="calculator"><Calc/></div>;
+ if(!section)return <>{null}{calculator}</>;
  const kind=section==="calc"?"tasks":section;
  const d=draft?.kind===section?draft:null;
  const patch=(p:Partial<Row>)=>{if(d)D({...d,...p})};
@@ -136,12 +138,12 @@ export function Finance({section,onCounts}:{section?:Section;onCounts:(counts:Re
  const sum=(side:string)=>fmt(list.filter(r=>r.status===side).reduce((n,r)=>n+balance(r),0n));
  const formField=(name:"title"|"party"|"date"|"amount"|"code",label:string,disabled=false)=><label>{label}<input disabled={disabled} type={name==="date"?"date":"text"} value={d?.[name]??""} onChange={e=>patch({[name]:e.target.value})}/></label>;
  const cycle=kind==="cycles",ledger=kind==="ledger",docs=kind==="docs";
- return <section className="mf">
+ return <><section className="mf">
  <div className="mf-line"><h2>{title}</h2>
  {section!=="calc"&&!d&&ready&&<div><button disabled={busy||!list.length} onClick={()=>run(()=>exportRows(list))}>导出 CSV</button>
  <button className="mf-add" disabled={busy} onClick={()=>{if(!draft||confirm("放弃另一个页面未提交的修改？"))edit(blank(kind))}}>＋ 新增{labels[kind]}</button></div>}</div>
  {!d&&error&&<p role="alert">{error}</p>}{info&&<p className="mf-result">{info}</p>}
- {section==="calc"?<Calc/>:!ready?null:d?<fieldset disabled={busy} className="mf-box">
+ {section==="calc"||!ready?null:d?<fieldset disabled={busy} className="mf-box">
  <div className="mf-grid">
  {formField("title",docs?"单据名称":"摘要")}
  {formField("party",ledger?"往来单位":docs?"开票单位":"经办人")}
@@ -156,7 +158,8 @@ export function Finance({section,onCounts}:{section?:Section;onCounts:(counts:Re
  <div className="mf-grid"><label>本次金额<input value={pay} onChange={e=>P(e.target.value)}/></label><label>收付日期<input type="date" value={when} onChange={e=>W(e.target.value)}/></label><label>凭据 / 说明<input value={note} onChange={e=>N(e.target.value)}/></label></div>
  {d.payments.map((p,i)=><p key={i}>{p.date}　¥{p.value}　{p.note} <button onClick={()=>{if(confirm("撤回这笔收付？保存后生效"))patch({payments:d.payments.filter((_,j)=>i!==j)})}}>撤回</button></p>)}</>}
  {docs&&<><label>导入图片、PDF 或 Excel（单份 ≤ 12 MB）
- <input type="file" accept=".jpeg,.jpg,.png,.webp,.pdf,.xls,.xlsx" onChange={e=>{FilePick(e.target.files?.[0]??null);Preview("")}}/></label>
+ <input ref={fileInput} type="file" accept=".jpeg,.jpg,.png,.webp,.pdf,.xls,.xlsx" onChange={e=>{FilePick(e.target.files?.[0]??null);Preview("")}}/></label>
+ {file&&<p>待保存附件 · {file.name} <button onClick={()=>{FilePick(null);const el=fileInput.current;if(el)el.value=""}}>取消选择</button></p>}
  {d.asset&&<button onClick={()=>run(async()=>{
   if(!/^\.\.\/assets\/[\w.-]+$/.test(d.asset))throw Error("附件地址异常");
   const data=await api.readAssetDataUrl(d.asset);
@@ -189,5 +192,5 @@ export function Finance({section,onCounts}:{section?:Section;onCounts:(counts:Re
  {kind==="tasks"&&<button disabled={busy} onClick={()=>run(()=>save({...r,status:closed(r)?"进行中":"已完成"}))}>{closed(r)?"重新打开":"完成"}</button>}</>}
  <button disabled={busy} onClick={()=>{if(r.archived||confirm("移出后不再计入汇总，可在已移出中恢复。"))void run(()=>save({...r,archived:!r.archived}))}}>{r.archived?"恢复":"移出"}</button>
  </article>)}</>}
- </section>
+ </section>{calculator}</>
 }
