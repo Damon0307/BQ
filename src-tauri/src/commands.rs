@@ -1073,7 +1073,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(count, 65, "Expected 65 Tauri commands, found {count}");
+        assert_eq!(count, 68, "Expected 68 Tauri commands, found {count}");
     }
 }
 

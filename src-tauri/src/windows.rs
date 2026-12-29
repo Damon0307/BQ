@@ -302,7 +302,7 @@ pub fn open_or_focus_hub(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let win = WebviewWindowBuilder::new(app, "hub", WebviewUrl::App("index.html#hub".into()))
-        .title("BQ 便携便签")
+        .title("BQ 财务便签")
         .inner_size(1080.0, 740.0)
         .min_inner_size(760.0, 540.0)
         .decorations(false)

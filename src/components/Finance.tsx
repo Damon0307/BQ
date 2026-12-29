@@ -53,7 +53,7 @@ function Calc(){
  {history.map((s,i)=><p key={i}>{s}</p>)}</div>
 }
 
-export function Finance({section}:{section?:Section}){
+export function Finance({section,onCounts}:{section?:Section;onCounts:(counts:Record<string,number>)=>void}){
  const [rows,setRows]=useState<Row[]>([]),[ready,Ready]=useState(false),raw=useRef("[]");
  const [error,ErrorText]=useState(""),[busy,Busy]=useState(false),[info,Info]=useState("");
  const [query,Q]=useState(""),[filter,F]=useState("全部"),[month,M]=useState(""),[today,T]=useState(localDay());
@@ -89,12 +89,13 @@ export function Finance({section}:{section?:Section}){
  async function submit(d:Row){
   const r={...d,title:d.title.trim(),party:d.party.trim(),code:d.code.trim()};
   if(!r.title||!r.date||r.date<"1900-01-01"||r.date>"9999-12-31")throw Error("请填写摘要和有效日期");
+  if(r.amount)r.amount=fmt(cents(r.amount)).replaceAll(",","");
   if(r.amount&&cents(r.amount)<0n)throw Error("金额不能为负数");
   if(r.kind==="ledger"){
    if(!r.party||cents(r.amount||"0")<=0n)throw Error("请填写往来单位和正数金额");
    if(pay){
     if(!when||cents(pay)<=0n)throw Error("请填写收付日期和正数金额");
-    r.payments=[...r.payments,{value:pay,date:when,note}];
+    r.payments=[...r.payments,{value:fmt(cents(pay)).replaceAll(",",""),date:when,note}];
    }
    if(balance(r)<0n)throw Error("累计收付超过总金额，请核对");
   }
@@ -115,6 +116,12 @@ export function Finance({section}:{section?:Section}){
   if(isTauriRuntime())Info("导出成功　"+await invoke<string>("finance_export",{csv:data}));
   else{const link=document.createElement("a");link.download="BQ.csv";link.href=URL.createObjectURL(new Blob([data]));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)}
  }
+ useEffect(()=>{
+  const counts:Record<string,number>={};
+  for(const r of rows)if(!r.archived&&r.kind!=="docs"&&!closed(r)&&occurrence(r)<=today)
+    counts[r.kind]=(counts[r.kind]??0)+1;
+  onCounts(counts);
+ },[rows,today,onCounts]);
  if(!section)return null;
  const kind=section==="calc"?"tasks":section;
  const d=draft?.kind===section?draft:null;
@@ -133,7 +140,7 @@ export function Finance({section}:{section?:Section}){
  <div className="mf-line"><h2>{title}</h2>
  {section!=="calc"&&!d&&ready&&<div><button disabled={busy||!list.length} onClick={()=>run(()=>exportRows(list))}>导出 CSV</button>
  <button className="mf-add" disabled={busy} onClick={()=>{if(!draft||confirm("放弃另一个页面未提交的修改？"))edit(blank(kind))}}>＋ 新增{labels[kind]}</button></div>}</div>
- {error&&<p role="alert">{error}</p>}{info&&<p className="mf-result">{info}</p>}
+ {!d&&error&&<p role="alert">{error}</p>}{info&&<p className="mf-result">{info}</p>}
  {section==="calc"?<Calc/>:!ready?null:d?<fieldset disabled={busy} className="mf-box">
  <div className="mf-grid">
  {formField("title",docs?"单据名称":"摘要")}
