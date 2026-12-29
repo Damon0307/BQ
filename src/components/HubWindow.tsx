@@ -1,3 +1,4 @@
+import { BackupImport } from "./BackupImport";
 import {Landscape,useView} from "./Seasons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -165,6 +166,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [clipboard, setClipboard] = useState<ClipboardItem[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [importEpoch, imported] = useState(0);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
   const [recoveryDrafts, setRecoveryDrafts] = useState<RecoveryDraft[]>([]);
   const [inspectingDraft, setInspectingDraft] = useState<RecoveryDraft | null>(null);
@@ -656,7 +658,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.15" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.16" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -682,7 +684,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.15 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.16 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -1019,6 +1021,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
               <Download size={12} />
               立即备份 (.zip)
             </button>
+            <BackupImport refresh={async () => { imported(n=>n+1); await refreshAll(); }}/>
           </div>
         </aside>
 
@@ -1386,7 +1389,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           )}
 
           {tab === "market" && (
-            <MarketWatchView
+            <MarketWatchView key={importEpoch}
               snapshot={marketSnapshot}
               isDarkTheme={activeSkin === "midnight-dark"||activeSkin==="changan"||view.phase==="夜晚"}
               onSnapshotChange={setMarketSnapshot}
@@ -1900,7 +1903,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                       key={b.filename}
                       className="flex items-center justify-between py-0.5 font-mono text-xs opacity-75"
                     >
-                      <span className="truncate">{b.filename}</span>
+                      <span className="truncate" title={b.filename}>{b.filename.startsWith("bq-before-import") ? "导入前 · " : ""}{new Date(b.created_at).toLocaleString("zh-CN")} · {b.filename.slice(-10)}</span>
                       <span>{(b.size_bytes / 1024).toFixed(1)} KB</span>
                     </div>
                   ))}

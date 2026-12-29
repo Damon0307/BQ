@@ -418,6 +418,26 @@ pub async fn read_asset_data_url(app: AppHandle, asset_ref: String) -> Result<St
 }
 
 #[tauri::command]
+pub async fn stock_memos(app: AppHandle, symbol: Option<String>, values: Option<[String;3]>)
+    -> Result<std::collections::HashMap<String,[String;3]>, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.stock_memos(symbol, values)
+    }).await
+}
+
+#[tauri::command]
+pub async fn import_backup(app: AppHandle, path: String, mode: String, token: Option<String>)
+    -> Result<serde_json::Value, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.transfer(&path, &mode, token.as_deref(), |id| app.get_webview_window(&note_window_label(id)).is_some())
+    }).await
+}
+
+#[tauri::command]
 pub async fn create_backup(app: AppHandle) -> Result<BackupInfo, String> {
     run_blocking(move || {
         let state = app.state::<AppState>();
@@ -1161,7 +1181,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(count, 73, "Expected 73 Tauri commands, found {count}");
+        assert_eq!(count, 75, "Expected 75 Tauri commands, found {count}");
     }
 }
 
