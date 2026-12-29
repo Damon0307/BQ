@@ -15,6 +15,11 @@ interface CardTheme {
 }
 
 function resolveCardTheme(note: Note): CardTheme {
+  if(note.skin==="changan"||note.skin==="jiangnan"||note.skin==="bamboo"){
+    const [bg,headerBg,text,muted,accent]=note.skin==="changan"?["#19263a","#25344b","#faf1dd","#c4cfdf","#efc47d"]:
+     note.skin==="bamboo"?["#f7f5e9","#e8ead8","#25332a","#546347","#506839"]:["#e9f2f2","#d4e4e5","#1b353c","#446364","#296576"];
+    return {bg,headerBg,text,muted,accent,border:accent+"50",sealBg:accent,sealFg:bg,fontTitle:"Microsoft YaHei, sans-serif",fontBody:"Microsoft YaHei, sans-serif"};
+  }
   if (note.skin === "tibet-snow") {
     if (
       note.ink_variant === "starry" ||

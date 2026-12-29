@@ -1,3 +1,4 @@
+import {Landscape,useView} from "./Seasons";
 import {useSnap} from "../lib/useSnap";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -152,6 +153,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   noteLockedRef.current = note.locked;
   modeRef.current = mode;
 
+  const view=useView(appearance);
   const isCeladon = note.skin === "classic-paper";
   const isTibetSnow = note.skin === "tibet-snow";
   const pinSealText = (sealChar || "钉").trim().slice(0, 1) || "钉";
@@ -877,6 +879,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     <div
       ref={rootRef}
       className={`bq-skin bq-note flex h-full w-full flex-col ${reminderAlert ? "bq-reminder-alert" : ""}`}
+      data-phase={view.phase} data-season={view.season}
       data-density={appearance?.density}
       data-skin={note.skin}
       data-paper={note.paper_color}
@@ -891,6 +894,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       onMouseEnter={handleMouseEnterDock}
     >
       {/* Pure vector lightweight skin atmosphere layers (zero GPU filters) */}
+      {!note.collapsed&&((isCeladon&&note.celadon_watermark!=="none")||(isTibetSnow&&note.ink_watermark!=="none")||["jiangnan","bamboo","changan"].includes(note.skin))&&<Landscape skin={note.skin} {...view}/>}
       {!note.collapsed && isCeladon && (
         <CeladonSmokeDecorations
           tone={note.paper_color}
@@ -1115,7 +1119,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => void handleDiscardRecoveryDraft(pendingRecoveryDraft)}
+              onClick={() => void handleDiscardRecoveryDraft(pendingRecoveryDraft).catch(()=>showTransientNotice('草稿已变化或清理失败，请重新打开便签'))}
               className="rounded px-1.5 py-0.5 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer"
             >
               放弃

@@ -1,3 +1,4 @@
+import {Landscape} from "./Seasons";
 import { CeladonSmokeDecorations, TibetSnowDecorations } from "./InkDecorations";
 import React from "react";
 import {
@@ -52,6 +53,9 @@ const SKINS: { id: SkinId; name: string; desc: string; swatch: string; border: s
     swatch: "linear-gradient(135deg, #d7ecf9 0%, #f5fafe 52%, #5a9bc4 100%)",
     border: "#14729e",
   },
+  {id:"jiangnan",name:"江南听雨",desc:"烟雨与石桥",swatch:"#d7eaea",border:"#527c85"},
+  {id:"bamboo",name:"竹影书斋",desc:"宣纸与窗棂",swatch:"#edeedc",border:"#697745"},
+  {id:"changan",name:"长安夜色",desc:"唐楼与灯火",swatch:"#172643",border:"#c78e4b"},
 ];
 
 const PAPER_COLORS: { id: PaperColor; label: string; color: string }[] = [
@@ -123,6 +127,7 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
                   className="bq-sample shrink-0 rounded-md border"
                   style={{ background: s.swatch, borderColor: s.border }}
                 >
+                  <Landscape skin={s.id}/>
                   {s.id==="tibet-snow"&&<TibetSnowDecorations variant={currentSnowMood} watermark={currentSnowMark}/>}
                   {s.id==="classic-paper"&&<CeladonSmokeDecorations tone={paperColor} watermark={celadonWatermark}/>}
                 </span>

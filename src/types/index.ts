@@ -2,6 +2,7 @@ export type SkinId =
   | "classic-paper"
   | "minimal-light"
   | "midnight-dark"
+  | "jiangnan" | "bamboo" | "changan"
   | "tibet-snow";
 
 export type PaperColor = "celadon" | "yellow" | "mint" | "sakura" | "sky" | "ivory";
