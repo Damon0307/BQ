@@ -147,7 +147,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("BQ 便携便签 v0.3.7")
+        .tooltip("BQ 财务便签 v0.3.7")
         .on_menu_event(|app_handle, event| {
             let id = event.id.as_ref().to_string();
             if id == "quit" {
@@ -290,7 +290,7 @@ pub fn run() {
                 Arc::clone(&storage_arc),
                 clipboard_cfg_for_monitor,
             );
-            market::spawn_market_monitor(handle.clone());
+
 
             // Restore pinned desktop notes off the main thread after hub finishes initial setup
             let restore_handle = handle.clone();
@@ -367,19 +367,9 @@ pub fn run() {
             commands::open_note_by_title,
             commands::save_exported_card_png,
             commands::apply_font_size_to_all_notes,
-            commands::get_market_snapshot,
-            commands::refresh_market_quotes,
-            commands::test_market_sources,
-            commands::search_a_shares,
-            commands::add_watch_stock,
-            commands::remove_watch_stock,
-            commands::toggle_pin_watch_stock,
-            commands::upsert_price_alert,
-            commands::delete_price_alert,
-            commands::reset_price_alert,
-            commands::mark_market_alerts_read,
-            commands::clear_market_alert_logs,
-            commands::create_stock_note,
+            commands::finance_load,
+            commands::finance_save,
+            commands::finance_export,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BQ portable notes");

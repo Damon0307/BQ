@@ -409,6 +409,7 @@ pub async fn read_asset_data_url(app: AppHandle, asset_ref: String) -> Result<St
             "jpg" | "jpeg" => "image/jpeg",
             "webp" => "image/webp",
             "gif" => "image/gif",
+            "pdf" => "application/pdf",
             _ => "image/png",
         };
         Ok(format!("data:{mime};base64,{}", B64.encode(bytes)))
@@ -1074,4 +1075,33 @@ mod tests {
         }
         assert_eq!(count, 65, "Expected 65 Tauri commands, found {count}");
     }
+}
+
+#[tauri::command]
+pub async fn finance_load(app: AppHandle) -> Result<String, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.money_read()
+    }).await
+}
+
+#[tauri::command]
+pub async fn finance_save(app: AppHandle, previous: String, next: String) -> Result<(), String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.money_write(&previous, &next)
+    }).await
+}
+
+#[tauri::command]
+pub async fn finance_export(app: AppHandle, csv: String) -> Result<String, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        let path = guard.paths.exports_dir.join(format!("BQ-{}.csv", uuid::Uuid::new_v4()));
+        std::fs::write(&path, csv).map_err(|e| e.to_string())?;
+        Ok(path.to_string_lossy().into_owned())
+    }).await
 }

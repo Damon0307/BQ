@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "BQ",
-  "version": "0.3.10",
-  "identifier": "com.bq.portable.notes",
+  "productName": "BQ Money",
+  "version": "0.4.0",
+  "identifier": "com.bq.portable.money",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "hub",
-        "title": "BQ 便携便签",
+        "title": "BQ 财务便签",
         "url": "index.html#hub",
         "width": 1080,
         "height": 740,

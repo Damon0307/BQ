@@ -292,7 +292,7 @@ impl StorageEngine {
         Ok(self.load_config())
     }
 
-    /// Scans `./data/notes/` and `./data/trash/` to ingest externally added or edited `.md` files.
+    /// Scans `./money_data/notes/` and `./money_data/trash/` to ingest externally added or edited `.md` files.
     pub fn sync_from_disk(&mut self) -> Result<usize, String> {
         let mut synced = 0usize;
         let scan_targets = [
@@ -439,7 +439,7 @@ impl StorageEngine {
             Note {
                 id: Uuid::new_v4().to_string(),
                 title: "青瓦炊烟 · 欢迎使用 BQ".into(),
-                content: "> 远山淡影，炊烟袅袅，随手记取灵感与要事。\n\n- [ ] 体验默认 **青瓦炊烟** 的 5 种清透青色与 4 款田园意象\n- [ ] 尝试双击标题栏「卷帘折叠」与 `Ctrl + 滚轮` 调透明度\n- [ ] 试试行内算式：= (128 * 3 + 45) / 2\n- [x] 所有数据保存在同级 `./data/` 目录，U 盘拷走即带走".into(),
+                content: "> 远山淡影，炊烟袅袅，随手记取灵感与要事。\n\n- [ ] 体验默认 **青瓦炊烟** 的 5 种清透青色与 4 款田园意象\n- [ ] 尝试双击标题栏「卷帘折叠」与 `Ctrl + 滚轮` 调透明度\n- [ ] 试试行内算式：= (128 * 3 + 45) / 2\n- [x] 所有数据保存在同级 `./money_data/` 目录，U 盘拷走即带走".into(),
                 skin: SkinId::ClassicPaper,
                 paper_color: "celadon".into(),
                 celadon_watermark: "smoke".into(),
@@ -1249,7 +1249,7 @@ impl StorageEngine {
         self.create_note(None, Some(target.to_string()), Some(String::new()))
     }
 
-    /// Saves a rendered PNG note card into `./data/exports/`.
+    /// Saves a rendered PNG note card into `./money_data/exports/`.
     pub fn save_exported_png(&self, title: &str, png_bytes: &[u8]) -> Result<String, String> {
         let ts = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
         let cleaned: String = title
@@ -1295,7 +1295,7 @@ impl StorageEngine {
         Ok(self.present_note(note))
     }
 
-    /// Deduplicates and stores binary image bytes inside `./data/assets/`.
+    /// Deduplicates and stores binary image bytes inside `./money_data/assets/`.
     pub fn save_asset_bytes(&self, bytes: &[u8], ext: &str) -> Result<String, String> {
         let mut hasher = Sha256::new();
         hasher.update(bytes);
@@ -1336,6 +1336,21 @@ impl StorageEngine {
         Ok(self.paths.assets_dir.join(trimmed))
     }
 
+    pub fn money_read(&self) -> Result<String, String> {
+        let path = self.paths.data_dir.join("finance.json");
+        match fs::read_to_string(path) {
+            Ok(text) => Ok(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("[]".into()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub fn money_write(&self, previous: &str, next: &str) -> Result<(), String> {
+        let _: Vec<serde_json::Value> = serde_json::from_str(next).map_err(|e| e.to_string())?;
+        if self.money_read()? != previous { return Err("台账已变化，请重新加载后再提交".into()); }
+        Self::atomic_write_text(&self.paths.data_dir.join("finance.json"), next)
+    }
+
     pub fn create_backup_zip(&self) -> Result<BackupInfo, String> {
         let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
         let filename = format!("bq-backup-{ts}-{}.zip", Uuid::new_v4().simple());
@@ -1365,12 +1380,8 @@ impl StorageEngine {
                 zip.start_file("config.json", options)?;
                 std::io::copy(&mut fs::File::open(&self.paths.config_path)?, &mut zip)?;
             }
-            let market = serde_json::json!({
-                "watchlist": self.list_watchlist().map_err(std::io::Error::other)?,
-                "alerts": self.list_price_alerts().map_err(std::io::Error::other)?,
-            });
-            zip.start_file("market_watch.json", options)?;
-            serde_json::to_writer_pretty(&mut zip, &market)?;
+            zip.start_file("finance.json", options)?;
+            zip.write_all(self.money_read().map_err(std::io::Error::other)?.as_bytes())?;
             zip.finish()?.sync_all()?;
             let mut archive = zip::ZipArchive::new(tmp.reopen()?)?;
             for i in 0..archive.len() {
@@ -2789,7 +2800,7 @@ mod tests {
             assert!(seen.insert(item.filename));
             let mut archive = zip::ZipArchive::new(fs::File::open(item.path).unwrap()).unwrap();
             assert_eq!(archive.by_name("assets/item.png").unwrap().size(), 6);
-            assert!(archive.by_name("market_watch.json").is_ok());
+            assert!(archive.by_name("finance.json").is_ok());
         }
         assert_eq!(fs::read(other).unwrap(), b"keep");
         assert_eq!(engine.list_backups().len(), 11);
@@ -2804,6 +2815,21 @@ mod tests {
         assert!(engine.create_backup_zip().is_err());
         assert_eq!(fs::read_dir(&engine.paths.backups_dir).unwrap().count(), 1);
         assert!(Path::new(&first.path).exists());
+    }
+
+    #[test]
+    fn finance_blocks_stale_writes_and_backs_up_records() {
+        let root = tempdir().unwrap();
+        let engine = StorageEngine::open(Some(root.path().to_path_buf())).unwrap();
+        let value = r#"[{"title":"货款"}]"#;
+        engine.money_write("[]", value).unwrap();
+        assert!(engine.money_write("[]", "[]").is_err());
+        assert!(engine.money_write(value, "broken").is_err());
+        let backup = engine.create_backup_zip().unwrap();
+        let mut archive = zip::ZipArchive::new(fs::File::open(backup.path).unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        std::io::copy(&mut archive.by_name("finance.json").unwrap(), &mut bytes).unwrap();
+        assert_eq!(bytes, value.as_bytes());
     }
 
     #[test]

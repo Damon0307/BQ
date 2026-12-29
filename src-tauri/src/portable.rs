@@ -18,7 +18,7 @@ pub struct PortablePaths {
 }
 
 impl PortablePaths {
-    /// Resolves `./data` next to the running executable for genuine zero-install portability.
+    /// Resolves `./money_data` next to the running executable for genuine zero-install portability.
     /// Falls back to an explicit base directory if provided (e.g. in tests).
     pub fn resolve(override_root: Option<PathBuf>) -> Result<Self, String> {
         let root = if let Some(dir) = override_root {
@@ -40,7 +40,7 @@ impl PortablePaths {
             }
         };
 
-        let data_dir = root.join("data");
+        let data_dir = root.join("money_data");
         let notes_dir = data_dir.join("notes");
         let trash_dir = data_dir.join("trash");
         let assets_dir = data_dir.join("assets");
@@ -77,7 +77,7 @@ impl PortablePaths {
         })
     }
 
-    /// Scans `./data/fonts` for user-supplied `.ttf`, `.otf`, or `.woff2` fonts
+    /// Scans `./money_data/fonts` for user-supplied `.ttf`, `.otf`, or `.woff2` fonts
     /// (for example LXGW WenKai for the Chinese Ink Wash skin).
     pub fn discover_custom_fonts(&self) -> Vec<CustomFontInfo> {
         let mut fonts = Vec::new();
@@ -132,7 +132,7 @@ pub fn set_windows_autostart(enabled: bool) -> Result<(), String> {
     let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
         .encode_utf16()
         .collect();
-    let value_name: Vec<u16> = "BQPortableNotes\0".encode_utf16().collect();
+    let value_name: Vec<u16> = "BQMoneyPortable\0".encode_utf16().collect();
 
     unsafe {
         let mut hkey = windows::Win32::System::Registry::HKEY::default();
