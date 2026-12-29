@@ -26,7 +26,7 @@ with sync_playwright() as p:
  page.locator('[title*="切换编辑"]').first.click()
  page.set_viewport_size({"width":390,"height":440})
  ta=page.locator('textarea').first
- ta.fill('需要和客户确认 sound setting')
+ ta.fill('图片前的文字')
  def paste_image(t):
   t.evaluate("""el=>{const c=document.createElement('canvas');c.width=200;c.height=80;const g=c.getContext('2d');g.fillStyle='#109077';g.fillRect(0,0,200,80);const bytes=Uint8Array.from(atob(c.toDataURL().split(',')[1]),x=>x.charCodeAt(0));const d=new DataTransfer();d.items.add(new File([bytes],'example.png',{type:'image/png'}));el.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:d}));}""")
  paste_image(ta)
@@ -41,8 +41,12 @@ with sync_playwright() as p:
  print("two images",page.locator('textarea').evaluate_all('els=>els.map(e=>e.value)'))
  assert page.locator('textarea').nth(1).input_value()=='继续记录'
  assert page.locator('img').count()==2
+ page.set_viewport_size({"width":1080,"height":740})
  page.goto(url+'hub')
+ page.locator('main').get_by_text('图片前的文字',exact=False).first.scroll_into_view_if_needed()
+ print("cards",page.locator("main").inner_text()[:320])
  page.locator("main img").first.wait_for(state="attached")
+ page.wait_for_function("document.querySelector('main img')?.naturalWidth === 200")
  print("hub",page.locator("main img").count(),page.locator("main").inner_text()[:270])
  assert page.locator("main img").count()>=1
  assert '../assets/' not in page.locator("main").inner_text()
