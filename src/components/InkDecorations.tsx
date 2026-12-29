@@ -32,8 +32,8 @@ export const VermilionSeal: React.FC<{
 function Foothills({ink,mist,alpine=false}:{ink:string;mist:string;alpine?:boolean}){
   return <svg className="bq-horizon" viewBox="0 0 1000 300" preserveAspectRatio="none" fill="none">
     {alpine ? <>
-      <path fill={mist} opacity=".46" d="M0 114l53 22 78-58 41 38 46-21 63 51 38-23 70 37 57-54 106 77 110-48 178 107v58H0Z"/>
-      <path fill={ink} opacity=".24" d="M0 135l74 35 110-47 81 58 61-22 78 51 55-18 120 56v52H0Z"/>
+      <path fill={mist} opacity=".46" d="M0 114l53 22 78-58 41 38 46-21 63 51 38-23 70 37 57-54 106 77 110-48 178 107L1000 194V300H0Z"/>
+      <path fill={ink} opacity=".24" d="M0 135l74 35 110-47 81 58 61-22 78 51 55-18 120 56L820 280 1000 256V300H0Z"/>
       <path fill="#fff" opacity=".85" d="M102 100l29-22 34 31-27-14-8 9-6-10zM416 135l30-29 34 25-30-12-12 13 1-11z"/>
     </> : <>
       <path fill={mist} opacity=".56" d="M0 104Q48 73 104 110T208 118Q262 78 318 116C381 154 390 86 468 127S580 169 644 143Q691 121 733 149T846 136L1000 198V300H0Z"/>
@@ -75,8 +75,8 @@ export const TibetSnowDecorations: React.FC<{
   const isStarry = variant === "starry" || variant === "night" || variant === "songyan";
   const isSunrise = variant === "sunrise";
 
-  const farRidge = isStarry ? "#3b5678" : isSunrise ? "#909cb4" : "#8db7d6";
-  const midRidge = isStarry ? "#2c4666" : isSunrise ? "#65748e" : "#568cb5";
+  const farRidge = isStarry ? "#6487ac" : isSunrise ? "#909cb4" : "#8db7d6";
+  const midRidge = isStarry ? "#49688c" : isSunrise ? "#65748e" : "#568cb5";
   const nearRidge = isStarry ? "#1e334f" : isSunrise ? "#4b5a73" : "#346a94";
   const snowCap = isStarry ? "#dbeeff" : isSunrise ? "#f7c288" : "#ffffff";
   const snowHighlight = isStarry ? "#a8d2f4" : isSunrise ? "#ffe3c2" : "#eaf6ff";
@@ -93,7 +93,7 @@ export const TibetSnowDecorations: React.FC<{
       {isStarry && (
         <svg
           className="absolute top-0 right-4 h-1/3 w-2/5"
-          style={{ opacity: 0.45 }}
+          style={{ opacity: 0.9 }}
           viewBox="0 0 200 100"
           fill="none"
         >
@@ -133,6 +133,7 @@ export const TibetSnowDecorations: React.FC<{
             d="M95 124 L196 52 L262 104 L334 36 L420 112 L420 124 Z"
             fill={midRidge}
           />
+          <path fill={nearRidge} opacity=".39" d="M334 36L420 112V124H362L337 93L350 99L319 67ZM196 52L262 104L238 124L208 94L220 100L188 72Z"/>
           {/* Crisp sunlit snow caps */}
           <path
             d="M196 52 L173 74 L188 70 L196 79 L208 69 L219 75 Z"
@@ -148,7 +149,7 @@ export const TibetSnowDecorations: React.FC<{
             opacity="0.75"
           />
           {/* Sacred turquoise lake & mirrored mountain reflection */}
-          <rect x="0" y="124" width="420" height="56" fill={lakeColor} opacity="0.32" />
+          <path d="M30 124H420V180H0V154Q80 150 40 143T30 124Z" fill={lakeColor} opacity="0.32" />
           <path
             d="M115 124 L196 164 L262 136 L334 172 L410 124 Z"
             fill={midRidge}
@@ -248,6 +249,7 @@ export const TibetSnowDecorations: React.FC<{
             fill={midRidge}
             opacity="0.82"
           />
+          <path fill={nearRidge} opacity=".45" d="M328 46L406 122L376 154L340 117L357 123L318 77ZM176 96L244 140L219 163L178 136L198 140L164 112Z"/>
           {/* Sunlit crisp snow facets on main summit (Namcha Barwa / Kailash) */}
           <path
             d="M328 46 L292 92 L314 84 L329 100 L347 82 L366 94 Z"
