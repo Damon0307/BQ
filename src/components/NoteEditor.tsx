@@ -145,9 +145,22 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const [active,setActive] = useState(0);
   const [pending,setPending] = useState<{index:number;url:string}|null>(null);
   const [pasteError,setPasteError] = useState("");
+  const caretAfterImage = useRef<{index:number;cursor:number}|null>(null);
   const fields = useRef<(HTMLTextAreaElement|null)[]>([]);
   const blocks = useMemo(()=>splitNote(whole),[whole]);
   const index = Math.min(active,blocks.length-1);
+  // Restore the caret during the commit. A frame callback can run before
+  // React mounts the new textarea, or after the user has started typing.
+  React.useLayoutEffect(()=>{
+    const caret=caretAfterImage.current;
+    if (!caret) return;
+    caretAfterImage.current=null;
+    const target=fields.current[caret.index];
+    if (!target) return;
+    target.focus({preventScroll:true});
+    target.setSelectionRange(caret.cursor,caret.cursor);
+    target.scrollIntoView({block:"nearest"});
+  },[whole]);
   const latest = useRef({whole,publish});
   latest.current = {whole,publish};
   const content = mode === "edit" ? blocks[index].text : whole;
@@ -303,14 +316,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         const pos=current.startsWith(before.slice(0,start)) ? start : Math.min(el.selectionStart,current.length);
         const cut=current===before ? end : pos;
         const cursor=Math.max(0,el.selectionStart-cut);
-        const focused=document.activeElement===el;
+        if (document.activeElement===el) caretAfterImage.current={index:i+1,cursor};
         editBlock(i,insertImage(current,pos,cut,path));
-        if (focused) requestAnimationFrame(()=>{
-          const target=fields.current[i+1];
-          target?.focus({preventScroll:true});
-          target?.setSelectionRange(cursor,cursor);
-          target?.scrollIntoView({block:"nearest"});
-        });
       } catch {
         setPasteError("图片未能保存，请检查便携目录的写入权限并重新粘贴。");
       } finally {
