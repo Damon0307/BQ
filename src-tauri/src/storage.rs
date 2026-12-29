@@ -1312,9 +1312,8 @@ impl StorageEngine {
         };
         let filename = format!("{short}.{ext_final}");
         let full_path = self.paths.assets_dir.join(&filename);
-        if !full_path.exists() {
-            fs::write(&full_path, bytes)
-                .map_err(|e| format!("Failed to write asset image: {e}"))?;
+        if fs::read(&full_path).as_deref().ok() != Some(bytes) {
+            Self::atomic_write_bytes(&full_path, bytes)?;
         }
         Ok(format!("../assets/{filename}"))
     }
@@ -1339,55 +1338,58 @@ impl StorageEngine {
 
     pub fn create_backup_zip(&self) -> Result<BackupInfo, String> {
         let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
-        let filename = format!("bq-backup-{ts}.zip");
+        let filename = format!("bq-backup-{ts}-{}.zip", Uuid::new_v4().simple());
         let zip_path = self.paths.backups_dir.join(&filename);
-        let file = fs::File::create(&zip_path)
-            .map_err(|e| format!("Failed to create backup zip: {e}"))?;
-        let mut zip = zip::ZipWriter::new(file);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-
-        let add_dir = |zip: &mut zip::ZipWriter<fs::File>, dir: &Path, prefix: &str| -> Result<(), String> {
-            let Ok(entries) = fs::read_dir(dir) else {
-                return Ok(());
-            };
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_file() {
-                    if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
-                        let data = fs::read(&p).map_err(|e| e.to_string())?;
-                        zip.start_file(format!("{prefix}/{name}"), options)
-                            .map_err(|e| e.to_string())?;
-                        zip.write_all(&data).map_err(|e| e.to_string())?;
-                    }
+        let mut tmp = tempfile::NamedTempFile::new_in(&self.paths.backups_dir)
+            .map_err(|e| format!("无法创建临时备份: {e}"))?;
+        let mut build = || -> std::io::Result<()> {
+            let mut zip = zip::ZipWriter::new(tmp.as_file_mut());
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for (dir, prefix) in [(&self.paths.notes_dir, "notes"), (&self.paths.assets_dir, "assets")] {
+                for entry in fs::read_dir(dir)? {
+                    let entry = entry?;
+                    let ty = entry.file_type()?;
+                    if ty.is_dir() { continue; }
+                    let path = entry.path();
+                    let name = path.file_name().and_then(|n| n.to_str())
+                        .ok_or_else(|| std::io::Error::other("文件名无法编码"))?;
+                    if name.ends_with(".tmp") && name.starts_with('.') { continue; }
+                    if !ty.is_file() { return Err(std::io::Error::other("备份目录含链接或特殊文件")); }
+                    let mut input = fs::File::open(&path)?;
+                    zip.start_file(format!("{prefix}/{name}"), options)?;
+                    std::io::copy(&mut input, &mut zip)?;
+                }
+            }
+            if self.paths.config_path.try_exists()? {
+                zip.start_file("config.json", options)?;
+                std::io::copy(&mut fs::File::open(&self.paths.config_path)?, &mut zip)?;
+            }
+            let market = serde_json::json!({
+                "watchlist": self.list_watchlist().map_err(std::io::Error::other)?,
+                "alerts": self.list_price_alerts().map_err(std::io::Error::other)?,
+            });
+            zip.start_file("market_watch.json", options)?;
+            serde_json::to_writer_pretty(&mut zip, &market)?;
+            zip.finish()?.sync_all()?;
+            let mut archive = zip::ZipArchive::new(tmp.reopen()?)?;
+            for i in 0..archive.len() {
+                let mut item = archive.by_index(i)?;
+                let size = item.size();
+                if std::io::copy(&mut item, &mut std::io::sink())? != size {
+                    return Err(std::io::Error::other("备份文件长度异常"));
                 }
             }
             Ok(())
         };
-
-        add_dir(&mut zip, &self.paths.notes_dir, "notes")?;
-        add_dir(&mut zip, &self.paths.assets_dir, "assets")?;
-        if self.paths.config_path.exists() {
-            let cfg_bytes = fs::read(&self.paths.config_path).map_err(|e| e.to_string())?;
-            zip.start_file("config.json", options)
-                .map_err(|e| e.to_string())?;
-            zip.write_all(&cfg_bytes).map_err(|e| e.to_string())?;
-        }
-        let market_backup = serde_json::json!({
-            "watchlist": self.list_watchlist().unwrap_or_default(),
-            "alerts": self.list_price_alerts().unwrap_or_default(),
-        });
-        if let Ok(market_bytes) = serde_json::to_vec_pretty(&market_backup) {
-            zip.start_file("market_watch.json", options)
-                .map_err(|e| e.to_string())?;
-            zip.write_all(&market_bytes).map_err(|e| e.to_string())?;
-        }
-        zip.finish().map_err(|e| e.to_string())?;
+        build().map_err(|e| format!("备份写入或校验失败，已保留原备份: {e}"))?;
+        tmp.persist_noclobber(&zip_path).map_err(|e| format!("发布备份失败: {e}"))?;
 
         // Retain the 10 most recent backups to keep portable folder lean.
         let mut backups = self.list_backups();
-        if backups.len() > 10 {
-            for old in backups.drain(10..) {
+        backups.retain(|b| Self::managed_backup(&b.filename) && b.filename != filename);
+        if backups.len() > 9 {
+            for old in backups.drain(9..) {
                 let _ = fs::remove_file(&old.path);
             }
         }
@@ -1399,6 +1401,14 @@ impl StorageEngine {
             size_bytes: meta.len(),
             created_at: Utc::now().to_rfc3339(),
         })
+    }
+
+    fn managed_backup(name: &str) -> bool {
+        let Some(stem) = name.strip_prefix("bq-backup-").and_then(|s| s.strip_suffix(".zip")) else { return false };
+        let fields: Vec<_> = stem.split('-').collect();
+        matches!(fields.len(), 2 | 3) && fields[0].len() == 8 && fields[1].len() == 6
+            && fields[..2].iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
+            && (fields.len() == 2 || (fields[2].len() == 32 && Uuid::parse_str(fields[2]).is_ok()))
     }
 
     pub fn list_backups(&self) -> Vec<BackupInfo> {
@@ -1786,16 +1796,27 @@ impl StorageEngine {
     /// Writes `content` atomically via a unique sibling `.tmp` file so readers and the file watcher
     /// never observe partially written files. Also ignores `.tmp` files in the watcher.
     fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
-        let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("data");
-        let tmp_path = path.with_file_name(format!(".{file_name}.{}.tmp", Uuid::new_v4().simple()));
-        fs::write(&tmp_path, content).map_err(|e| format!("写入临时文件失败 ({}): {e}", path.display()))?;
-        if fs::rename(&tmp_path, path).is_err() {
-            fs::copy(&tmp_path, path)
-                .map(|_| ())
-                .and_then(|_| fs::remove_file(&tmp_path))
-                .map_err(|e| format!("替换目标文件失败 ({}): {e}", path.display()))?;
+        Self::atomic_write_bytes(path, content.as_bytes())
+    }
+
+    fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+        let dir = path.parent().ok_or("缺少目标目录")?;
+        let mut tmp = tempfile::Builder::new().prefix(".bq-").suffix(".tmp").tempfile_in(dir)
+            .map_err(|e| format!("创建临时文件失败: {e}"))?;
+        tmp.write_all(bytes).and_then(|_| tmp.as_file().sync_all())
+            .map_err(|e| format!("写入临时文件失败: {e}"))?;
+        // Never truncate the destination when another application holds it open.
+        for delay in [40, 100, 200, 0] {
+            match tmp.persist(path) {
+                Ok(_) => return Ok(()),
+                Err(e) if delay > 0 && cfg!(windows) && matches!(e.error.raw_os_error(), Some(32 | 33)) => {
+                    tmp = e.file;
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                }
+                Err(e) => return Err(format!("替换文件失败 ({}): {e}", path.display())),
+            }
         }
-        Ok(())
+        Err("文件仍被占用".into())
     }
 
     fn upsert_note_in_db(&mut self, note: &Note, hash: &str) -> Result<(), String> {
@@ -2753,6 +2774,47 @@ mod tests {
         assert!(engine.resolve_asset_abs_path("assets/nested/x.png").is_err());
         assert!(engine.resolve_asset_abs_path("C:/Windows/win.ini").is_err());
         assert!(engine.resolve_asset_abs_path("").is_err());
+    }
+
+    #[test]
+    fn backup_is_readable_unique_and_preserves_unrelated_archives() {
+        let root = tempdir().unwrap();
+        let engine = StorageEngine::open(Some(root.path().to_path_buf())).unwrap();
+        let other = engine.paths.backups_dir.join("accounts.zip");
+        fs::write(&other, b"keep").unwrap();
+        fs::write(engine.paths.assets_dir.join("item.png"), b"sample").unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..11 {
+            let item = engine.create_backup_zip().unwrap();
+            assert!(seen.insert(item.filename));
+            let mut archive = zip::ZipArchive::new(fs::File::open(item.path).unwrap()).unwrap();
+            assert_eq!(archive.by_name("assets/item.png").unwrap().size(), 6);
+            assert!(archive.by_name("market_watch.json").is_ok());
+        }
+        assert_eq!(fs::read(other).unwrap(), b"keep");
+        assert_eq!(engine.list_backups().len(), 11);
+    }
+
+    #[test]
+    fn missing_source_never_publishes_a_partial_backup() {
+        let root = tempdir().unwrap();
+        let engine = StorageEngine::open(Some(root.path().to_path_buf())).unwrap();
+        let first = engine.create_backup_zip().unwrap();
+        fs::rename(&engine.paths.assets_dir, root.path().join("offline")).unwrap();
+        assert!(engine.create_backup_zip().is_err());
+        assert_eq!(fs::read_dir(&engine.paths.backups_dir).unwrap().count(), 1);
+        assert!(Path::new(&first.path).exists());
+    }
+
+    #[test]
+    fn repasting_repairs_truncated_image() {
+        let root = tempdir().unwrap();
+        let engine = StorageEngine::open(Some(root.path().to_path_buf())).unwrap();
+        let rel = engine.save_asset_bytes(b"image", "png").unwrap();
+        let path = engine.resolve_asset_abs_path(&rel).unwrap();
+        fs::write(&path, b"im").unwrap();
+        assert_eq!(engine.save_asset_bytes(b"image", "png").unwrap(), rel);
+        assert_eq!(fs::read(path).unwrap(), b"image");
     }
 
     #[test]

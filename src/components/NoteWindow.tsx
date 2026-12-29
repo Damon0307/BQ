@@ -100,6 +100,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const imageTask = useRef<Promise<void> | null>(null);
   const closing = useRef(false);
   const [saveError, setSaveError] = useState("");
+  const typingSince = useRef<number | null>(null);
   const dirtyRef = useRef(false);
   const lastNoteIdRef = useRef(note.id);
   const noteIdRef = useRef(note.id);
@@ -164,6 +165,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    typingSince.current = null;
     if (!dirtyRef.current) return saveQueue.onIdle();
     dirtyRef.current = false;
     const draft = { ...latestDraftRef.current };
@@ -230,6 +232,8 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     lastUnlockedRef.current = note.is_unlocked;
 
     if (idChanged) {
+      typingSince.current = null;
+      setSaveError("");
       dirtyRef.current = false;
       latestDraftRef.current = { title: note.title, content: note.content };
       setTitle(note.title);
@@ -279,12 +283,16 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     dirtyRef.current = true;
     latestDraftRef.current = { title: nextTitle, content: nextContent };
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    const now = performance.now();
+    typingSince.current ??= now;
+    const delay = Math.min(420, Math.max(0, 2000 - (now - typingSince.current)));
     saveTimerRef.current = window.setTimeout(() => {
+      typingSince.current = null;
       saveTimerRef.current = null;
       const draft = latestDraftRef.current;
       dirtyRef.current = false;
       void commitUpdate({ title: draft.title, content: draft.content });
-    }, 420);
+    }, delay);
   };
 
   const handleWheelOpacity = (e: React.WheelEvent) => {
@@ -620,7 +628,9 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         </div>
       </header>
 
-      {saveError && !note.collapsed && <div role="alert" className="relative z-20 bg-amber-100 px-3 py-1 text-xs text-amber-950">{saveError}</div>}
+      {saveError && !note.collapsed && <div role="alert" className="relative z-20 bg-amber-100 px-3 py-1 text-xs text-amber-950">{saveError}
+        <button type="button" className="bq-no-drag ml-2 underline" onClick={() => void flushPendingSave()}>立即重试</button>
+      </div>}
 
       {/* Click-outside dismiss layer for popovers */}
       {(showSkinPicker || showReminder) && !note.collapsed && (
