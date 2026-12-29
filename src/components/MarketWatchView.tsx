@@ -427,7 +427,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
         {/* A-share Search & Quick Add */}
         <div ref={searchWrapRef} className="relative flex min-w-[230px] flex-1 max-w-md items-center gap-1.5">
           <div
-            className="flex flex-1 items-center gap-2 rounded-lg border px-2.5 py-1.5"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-2.5 py-1.5"
             style={{
               borderColor: "var(--bq-border)",
               background: "var(--bq-surface)",
@@ -455,7 +455,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                 }
               }}
               placeholder="输入 A 股代码或名称（如 600519、五粮液）"
-              className="w-full bg-transparent text-xs outline-none"
+              className="min-w-0 w-full bg-transparent text-xs outline-none"
               style={{ color: "var(--bq-text)" }}
             />
             {query && (
@@ -675,7 +675,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
 
       {/* Clean Minimal Watchlist Table */}
       <div
-        className="min-h-0 flex-1 overflow-auto rounded-xl border"
+        className="min-h-[150px] flex-1 overflow-auto rounded-xl border"
         style={{
           borderColor: "var(--bq-border)",
           background: "var(--bq-surface)",

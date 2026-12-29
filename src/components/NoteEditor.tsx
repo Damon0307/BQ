@@ -364,14 +364,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       <div className="relative flex h-full flex-col">
         {/* Quick Markdown Formatting, Calculator & Font Size Toolbar */}
         <div
-          className="bq-no-drag flex shrink-0 items-center justify-between gap-1 border-b px-3 py-1.5 text-xs"
+          className="bq-no-drag flex shrink-0 flex-wrap items-center justify-between gap-1 border-b px-3 py-1.5 text-xs"
           style={{
             borderColor: "var(--bq-border)",
             background: "var(--bq-surface)",
             color: "var(--bq-text-muted)",
           }}
         >
-          <div className="flex items-center gap-0.5">
+          <div className="flex flex-wrap items-center gap-0.5">
             <button
               type="button"
               onClick={() => insertLinePrefix("- [ ] ")}

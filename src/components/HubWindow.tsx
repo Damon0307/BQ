@@ -637,7 +637,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
         {/* Quick Global Actions */}
         <div
-          className="bq-no-drag relative flex shrink-0 items-center gap-1 whitespace-nowrap lg:gap-2"
+          className="bq-no-drag relative flex shrink-0 items-center gap-1 whitespace-nowrap lg:gap-2 max-lg:[&_button]:px-1.5"
           onMouseDown={(e) => e.stopPropagation()}
         >
           {!isTauriRuntime() && onSwitchToDesktopStage && (
@@ -813,7 +813,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       <div className="relative z-10 flex min-h-0 flex-1">
         {/* Left Navigation Sidebar */}
         <aside
-          className="flex w-52 shrink-0 flex-col justify-between border-r p-3"
+          className="flex w-44 lg:w-52 shrink-0 flex-col justify-between overflow-y-auto border-r p-3"
           style={{
             borderColor: "var(--bq-border)",
             background: "var(--bq-surface)",
