@@ -467,7 +467,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
   return (
     <div
-      className={`bq-skin flex h-full w-full flex-col ${reminderAlert ? "bq-reminder-alert" : ""}`}
+      className={`bq-skin bq-note flex h-full w-full flex-col ${reminderAlert ? "bq-reminder-alert" : ""}`}
       data-skin={note.skin}
       data-paper={note.paper_color}
       data-ink-variant={note.ink_variant}
@@ -481,13 +481,13 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
       onMouseEnter={handleMouseEnterDock}
     >
       {/* Pure vector lightweight skin atmosphere layers (zero GPU filters) */}
-      {isCeladon && (
+      {!note.collapsed && isCeladon && (
         <CeladonSmokeDecorations
           tone={note.paper_color}
           watermark={note.celadon_watermark || "smoke"}
         />
       )}
-      {isTibetSnow && (
+      {!note.collapsed && isTibetSnow && (
         <TibetSnowDecorations
           variant={note.ink_variant}
           watermark={note.ink_watermark}

@@ -316,3 +316,31 @@
   margin: 8px 0;
   border: 1px solid var(--bq-border);
 }
+
+/* Keep a clear writing area. The scene stays above the note's toolbar. */
+.bq-scene {
+  inset: auto 0 0;
+  height: 36%;
+  opacity: .41;
+  background: linear-gradient(0deg, color-mix(in srgb,var(--bq-accent) 17%,transparent),transparent 94%);
+}
+.bq-hub > .bq-scene {left:11rem; height:38%; opacity:.53}
+@media (min-width:64rem){.bq-hub > .bq-scene{left:13rem}}
+.bq-note > .bq-scene {bottom:2.6rem; height:min(36%, 19rem)}
+.bq-note:focus-within > .bq-scene {opacity:.31}
+.bq-horizon,.bq-subject,.bq-pasture {position:absolute;bottom:0;right:0;width:100%;height:100%}
+.bq-horizon {opacity:.77}
+.bq-alpine .bq-subject {width:76%;height:100%}
+.bq-village .bq-subject {width:55%;height:98%}
+.bq-pasture {height:27%}
+.bq-skin[data-ink-variant="sunrise"] .bq-alpine {
+  background:radial-gradient(ellipse at 76% 49%,#ffc88896,transparent 48%);
+}
+.bq-skin:is([data-ink-variant="starry"],[data-ink-variant="songyan"],[data-ink-variant="night"]) .bq-alpine {
+  background:linear-gradient(0deg,#427b93a6,transparent);
+}
+.bq-sample {display:block;position:relative;width:100%;height:2.4rem;overflow:hidden}
+.bq-sample>.bq-scene {height:100%;opacity:.96}
+.bq-sample>.bq-village .bq-subject {width:48%}
+.bq-skin[data-skin="minimal-light"] {background-image:linear-gradient(148deg,#fff 36%,#edf3fb)}
+.bq-skin[data-skin="midnight-dark"] {background-image:radial-gradient(ellipse at 95% 95%,#283447,transparent 65%)}

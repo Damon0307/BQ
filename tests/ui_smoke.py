@@ -54,5 +54,33 @@ with sync_playwright() as p:
  page.wait_for_function("document.images.length === 2")
  assert page.locator('img').count()==2
  print("PASS: reopen shows both images")
+ page.set_viewport_size({"width":390,"height":440})
+ page.locator('button[title^="皮肤、"]').first.click()
+ page.locator(".bq-sample").first.wait_for()
+ page.locator('button').filter(has=page.locator('.bq-sample')).filter(has_text='雪域圣山').first.click()
+ scene=page.locator(".bq-note > .bq-alpine")
+ scene.locator(".bq-pasture").wait_for()
+ assert scene.evaluate("el=>getComputedStyle(el).pointerEvents==='none'")
+ for mood in ["日照金山","雪夜星河","圣湖晴雪"]:
+  page.get_by_role("button",name=mood,exact=True).click()
+ for mark in ["圣湖倒影","经幡山口","南迦雪峰"]:
+  page.get_by_role("button",name=mark,exact=True).click()
+  scene.locator(".bq-pasture").wait_for()
+ page.get_by_role("button",name="素雪",exact=True).click()
+ scene.wait_for(state="detached")
+ page.locator('button').filter(has=page.locator('.bq-sample')).filter(has_text='青瓦炊烟').first.click()
+ page.locator('.bq-note > .bq-village .bq-horizon').wait_for()
+ page.get_by_role("button",name="素青",exact=True).click()
+ page.locator('.bq-note > .bq-village').wait_for(state="detached")
+ page.goto(url+"hub")
+ page.set_viewport_size({"width":1080,"height":740})
+ page.locator("aside button").filter(has_text="皮肤与排版设置").first.click()
+ page.locator('button').filter(has=page.locator('.bq-sample')).filter(has_text='雪域圣山').first.click()
+ page.locator(".bq-hub > .bq-alpine .bq-pasture").wait_for()
+ for w,h in [(760,540),(1080,740),(1440,900)]:
+  page.set_viewport_size({"width":w,"height":h})
+  box=page.locator(".bq-hub > .bq-scene").bounding_box()
+  assert .27 < box["width"]*box["height"]/(w*h) < .36,box
+ print("PASS: landscape coverage, snow moods, meadow, no artwork and input passthrough")
  b.close()
 server.shutdown()

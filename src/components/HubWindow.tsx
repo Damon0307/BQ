@@ -572,7 +572,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
   return (
     <div
-      className="bq-skin flex h-full w-full flex-col"
+      className="bq-skin bq-hub flex h-full w-full flex-col"
       data-skin={activeSkin}
       data-paper={config?.default_paper_color ?? "celadon"}
       data-ink-variant={config?.default_ink_variant ?? "glacier"}
@@ -604,7 +604,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.9" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.11" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -630,7 +630,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.9 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.11 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>

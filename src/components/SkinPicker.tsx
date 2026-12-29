@@ -1,3 +1,4 @@
+import { CeladonSmokeDecorations, TibetSnowDecorations } from "./InkDecorations";
 import React from "react";
 import {
   CeladonWatermark,
@@ -26,7 +27,7 @@ const SKINS: { id: SkinId; name: string; desc: string; swatch: string; border: s
   {
     id: "classic-paper",
     name: "青瓦炊烟",
-    desc: "默认·清透青色",
+    desc: "远山与炊烟",
     swatch: "linear-gradient(135deg, #eef5f2 0%, #c8e0d7 100%)",
     border: "#25786c",
   },
@@ -47,7 +48,7 @@ const SKINS: { id: SkinId; name: string; desc: string; swatch: string; border: s
   {
     id: "tibet-snow",
     name: "雪域圣山",
-    desc: "西藏雪山风光",
+    desc: "雪峰与草甸",
     swatch: "linear-gradient(135deg, #d7ecf9 0%, #f5fafe 52%, #5a9bc4 100%)",
     border: "#14729e",
   },
@@ -112,16 +113,19 @@ export const SkinPicker: React.FC<SkinPickerProps> = ({
                 key={s.id}
                 type="button"
                 onClick={() => onChange({ skin: s.id })}
-                className="flex items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition cursor-pointer"
+                className="flex flex-wrap items-center gap-2 rounded-lg border px-2 py-2 text-left transition cursor-pointer"
                 style={{
                   borderColor: active ? "var(--bq-accent)" : "var(--bq-border)",
                   background: active ? "var(--bq-accent-soft)" : "var(--bq-surface)",
                 }}
               >
                 <span
-                  className="h-6 w-6 shrink-0 rounded-md border"
+                  className="bq-sample shrink-0 rounded-md border"
                   style={{ background: s.swatch, borderColor: s.border }}
-                />
+                >
+                  {s.id==="tibet-snow"&&<TibetSnowDecorations variant={currentSnowMood} watermark={currentSnowMark}/>}
+                  {s.id==="classic-paper"&&<CeladonSmokeDecorations tone={paperColor} watermark={celadonWatermark}/>}
+                </span>
                 <span className="min-w-0 leading-snug">
                   <span className="block truncate font-semibold">{s.name}</span>
                   <span className="block truncate text-[11px] opacity-70">{s.desc}</span>

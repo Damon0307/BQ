@@ -28,6 +28,45 @@ export const VermilionSeal: React.FC<{
  * - none  (素雪): clean snow-sky backdrop
  * Zero SVG filters — butter-smooth on Windows transparent WebView2.
  */
+/** The panorama uses the same palette as the selected paper. No filters or animation. */
+function Foothills({ink,mist,alpine=false}:{ink:string;mist:string;alpine?:boolean}){
+  return <svg className="bq-horizon" viewBox="0 0 1000 300" preserveAspectRatio="none" fill="none">
+    {alpine ? <>
+      <path fill={mist} opacity=".46" d="M0 114l53 22 78-58 41 38 46-21 63 51 38-23 70 37 57-54 106 77 110-48 178 107v58H0Z"/>
+      <path fill={ink} opacity=".24" d="M0 135l74 35 110-47 81 58 61-22 78 51 55-18 120 56v52H0Z"/>
+      <path fill="#fff" opacity=".85" d="M102 100l29-22 34 31-27-14-8 9-6-10zM416 135l30-29 34 25-30-12-12 13 1-11z"/>
+    </> : <>
+      <path fill={mist} opacity=".56" d="M0 104Q48 73 104 110T208 118Q262 78 318 116C381 154 390 86 468 127S580 169 644 143Q691 121 733 149T846 136L1000 198V300H0Z"/>
+      <path fill={mist} opacity=".46" d="M0 142Q61 96 157 159T322 174C392 136 430 156 490 181S586 211 680 167Q777 121 875 180L1000 175V300H0Z"/>
+      <path stroke="#fff" strokeWidth="6" strokeLinecap="round" opacity=".72" d="M60 167q116-11 233 7M268 139q104 9 145 4M530 185h175"/>
+      <path fill={ink} opacity=".29" d="M0 190Q78 140 209 201T418 224Q492 182 661 234L1000 286V300H0Z"/>
+      <path fill={mist} d="M0 239Q140 253 295 240T590 246T1000 235V300H0Z" opacity=".5"/>
+      <path fill="none" stroke={ink} strokeWidth="2" strokeLinecap="round" opacity=".7" d="M271 260h121m-86 10h43m-221 12h132m139-26h134m-96 21h57"/>
+      <path fill={ink} d="M304 249q29 4 62-1l-10 7h-42zM318 248q8-17 25 0Z"/>
+      <path stroke={ink} strokeWidth="2" d="M356 250l-4-16m2 6 17 17"/>
+    </>}
+    <path d="M266 95q9-4 15 3 5-8 15-8m15-24q7-3 12 3 6-7 13-6m0 24q7-4 11 2 4-5 10-4" stroke={ink} strokeWidth="2.6" strokeLinecap="round"/>
+  </svg>;
+}
+
+function AlpineMeadow({night,dawn,lake}:{night:boolean;dawn:boolean;lake:boolean}){
+  const [far,near,light,stem]=night ? ["#39737a","#235453","#79b9a5","#9ec9b3"]
+    : dawn ? ["#c2b46c","#848b47","#ffdf99","#635f36"] : ["#94b875","#418674","#d5e595","#306350"];
+  return <svg className="bq-pasture" viewBox="0 0 1000 100" preserveAspectRatio="none" fill="none">
+    <path fill={far} d={lake
+      ? "M0 15Q152 7 320 65T590 94Q785 94 1000 39V100H0Z"
+      : "M0 23Q110 4 303 52T679 56Q873 11 1000 31V100H0Z"}/>
+    <path fill={light} opacity=".78" d="M0 33Q104 12 257 51Q122 26 0 48ZM712 79Q890 44 1000 53Q879 55 712 79Z"/>
+    <path fill={near} d="M0 51Q116 36 317 82T660 88Q798 73 1000 53V100H0Z"/>
+    <path stroke={light} strokeWidth="2" opacity=".78" d="M0 67q62-13 170 2M91 81q79-10 163 2M746 87q132-28 247-19"/>
+    {[28,56,81,99,151,186,213,269,710,782,813,884,906,939,964,985].map((x,i)=>
+      <g key={x} transform={`translate(${x} ${96-i%3*4}) scale(${0.52+i%5*.13})`}>
+        <path d="M0 0Q-2-12-14-19Q-2-16 1-6Q-1-24 6-37Q3-20 4-7Q8-18 17-21Q8-14 5 0Z" fill={stem}/>
+        {i%3!==0&&<path d="M5-29Q2-35 9-41Q11-34 5-29Z" fill={light}/>}
+      </g>)}
+  </svg>;
+}
+
 export const TibetSnowDecorations: React.FC<{
   variant?: string;
   watermark?: string;
@@ -46,13 +85,14 @@ export const TibetSnowDecorations: React.FC<{
 
   return (
     <div
-      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+      className="bq-scene bq-alpine pointer-events-none absolute overflow-hidden select-none"
       aria-hidden="true"
     >
+      <Foothills alpine ink={nearRidge} mist={farRidge}/>
       {/* Subtle high-altitude starlight in Snow Night mode */}
       {isStarry && (
         <svg
-          className="absolute top-12 right-4 h-24 w-48"
+          className="absolute top-0 right-4 h-1/3 w-2/5"
           style={{ opacity: 0.45 }}
           viewBox="0 0 200 100"
           fill="none"
@@ -69,11 +109,10 @@ export const TibetSnowDecorations: React.FC<{
 
       {watermark === "lake" ? (
         <svg
-          className="absolute right-0 bottom-0 h-44 w-full max-w-[440px]"
-          style={{ opacity: isStarry ? 0.34 : 0.24 }}
+          className="bq-subject"
           viewBox="0 0 420 180"
           fill="none"
-          preserveAspectRatio="xMaxYMax slice"
+          preserveAspectRatio="none"
         >
           {/* Soaring plateau birds */}
           <path
@@ -125,11 +164,10 @@ export const TibetSnowDecorations: React.FC<{
         </svg>
       ) : watermark === "flags" ? (
         <svg
-          className="absolute right-0 bottom-0 h-44 w-full max-w-[440px]"
-          style={{ opacity: isStarry ? 0.36 : 0.25 }}
+          className="bq-subject"
           viewBox="0 0 420 180"
           fill="none"
-          preserveAspectRatio="xMaxYMax slice"
+          preserveAspectRatio="none"
         >
           {/* Distant snow mountain range */}
           <path
@@ -189,11 +227,10 @@ export const TibetSnowDecorations: React.FC<{
       ) : (
         /* Default: 南迦雪峰 (Majestic Layered Tibetan Snow Peaks) */
         <svg
-          className="absolute right-0 bottom-0 h-44 w-full max-w-[460px]"
-          style={{ opacity: isStarry ? 0.36 : 0.25 }}
+          className="bq-subject"
           viewBox="0 0 460 180"
           fill="none"
-          preserveAspectRatio="xMaxYMax slice"
+          preserveAspectRatio="none"
         >
           {/* Plateau sunrise halo in 日照金山 mode */}
           {isSunrise && (
@@ -243,6 +280,7 @@ export const TibetSnowDecorations: React.FC<{
           />
         </svg>
       )}
+      <AlpineMeadow night={isStarry} dawn={isSunrise} lake={watermark==="lake"}/>
     </div>
   );
 };
@@ -258,6 +296,7 @@ export const CeladonSmokeDecorations: React.FC<{
   tone?: string;
   watermark?: string;
 }> = ({ tone = "celadon", watermark = "smoke" }) => {
+  const uid=React.useId().replace(/:/g,"");
   if (watermark === "none") return null;
 
   const palette: Record<string, { roof: string; smoke: string; hill: string }> = {
@@ -272,16 +311,16 @@ export const CeladonSmokeDecorations: React.FC<{
 
   return (
     <div
-      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+      className="bq-scene bq-village pointer-events-none absolute overflow-hidden select-none"
       aria-hidden="true"
     >
+      <Foothills ink={colors.roof} mist={colors.hill}/>
       {watermark === "bridge" ? (
         <svg
-          className="absolute right-0 bottom-0 h-44 w-64"
-          style={{ opacity: 0.14 }}
+          className="bq-subject"
           viewBox="0 0 300 200"
           fill="none"
-          preserveAspectRatio="xMaxYMax slice"
+          preserveAspectRatio="none"
         >
           <path
             d="M275 8 Q262 56 268 104 M288 16 Q278 64 282 114 M258 4 Q248 44 252 84"
@@ -311,11 +350,10 @@ export const CeladonSmokeDecorations: React.FC<{
         </svg>
       ) : watermark === "rice" ? (
         <svg
-          className="absolute right-0 bottom-0 h-44 w-64"
-          style={{ opacity: 0.14 }}
+          className="bq-subject"
           viewBox="0 0 300 200"
           fill="none"
-          preserveAspectRatio="xMaxYMax slice"
+          preserveAspectRatio="none"
         >
           <path
             d="M40 200 Q135 158 300 176 L300 200 Z"
@@ -363,36 +401,35 @@ export const CeladonSmokeDecorations: React.FC<{
         </svg>
       ) : (
         <svg
-          className="absolute right-0 bottom-0 h-44 w-64"
-          style={{ opacity: 0.13 }}
+          className="bq-subject"
           viewBox="0 0 300 200"
           fill="none"
-          preserveAspectRatio="xMaxYMax slice"
+          preserveAspectRatio="none"
         >
           <defs>
-            <linearGradient id="bq-smoke-grad" x1="0" y1="1" x2="0" y2="0">
+            <linearGradient id={uid+"-bq-smoke-grad"} x1="0" y1="1" x2="0" y2="0">
               <stop offset="0%" stopColor={colors.smoke} stopOpacity="0.85" />
               <stop offset="55%" stopColor={colors.smoke} stopOpacity="0.42" />
               <stop offset="100%" stopColor={colors.smoke} stopOpacity="0" />
             </linearGradient>
-            <linearGradient id="bq-hill-grad" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={uid+"-bq-hill-grad"} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={colors.hill} stopOpacity="0.55" />
               <stop offset="100%" stopColor={colors.hill} stopOpacity="0.04" />
             </linearGradient>
           </defs>
           <path
             d="M25 200 Q90 144 156 158 Q218 130 300 148 L300 200 Z"
-            fill="url(#bq-hill-grad)"
+            fill={"url(#"+uid+"-bq-hill-grad)"}
           />
           <path
             d="M236 130 C234 114 249 106 244 88 C239 72 256 62 249 42 C245 30 254 20 262 12"
-            stroke="url(#bq-smoke-grad)"
+            stroke={"url(#"+uid+"-bq-smoke-grad)"}
             strokeWidth="6.5"
             strokeLinecap="round"
           />
           <path
             d="M239 126 C246 112 234 98 248 82 C258 70 245 54 258 34"
-            stroke="url(#bq-smoke-grad)"
+            stroke={"url(#"+uid+"-bq-smoke-grad)"}
             strokeWidth="3.2"
             strokeLinecap="round"
             opacity="0.7"
