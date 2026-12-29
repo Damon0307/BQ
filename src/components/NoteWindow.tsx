@@ -94,8 +94,9 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 }) => {
   const [title, setTitle] = useState(note.title);
   const [content, setContent] = useState(note.content);
+  const stockEntry = useRef(note.tags.includes("盯盘") && note.title.endsWith("盯盘笔记")).current;
   const [mode, setMode] = useState<"edit" | "preview">(
-    note.content.trim() ? "preview" : "edit"
+    !stockEntry && note.content.trim() ? "preview" : "edit"
   );
   const [showSkinPicker, setShowSkinPicker] = useState(false);
   const [showPomodoro, setShowPomodoro] = useState(false);
@@ -123,6 +124,18 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   );
 
   const rootRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!stockEntry) return;
+    const frame = requestAnimationFrame(() => {
+      const field = rootRef.current?.querySelector("textarea");
+      if (!field) return;
+      const heading = "## 观察记录\n";
+      const pos = field.value.startsWith(heading) ? heading.length : field.value.length;
+      field.focus();
+      field.setSelectionRange(pos, pos);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [stockEntry]);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const lastTitleCaretRef = useRef({ start: note.title.length, end: note.title.length });
   const saveTimerRef = useRef<number | null>(null);

@@ -1,3 +1,4 @@
+import { useMemos, memoText } from "./StockMemo";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
@@ -94,6 +95,8 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   onCreatedNote,
   onToast,
 }) => {
+  const memos = useMemos(onToast);
+  const [selected, select] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<StockSearchResult[]>([]);
   const [showSuggest, setShowSuggest] = useState(false);
@@ -405,10 +408,10 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   const handleWriteStockNote = async (symbol: string, name: string, q?: StockQuote) => {
     const timeLabel = new Date().toLocaleString("zh-CN", { hour12: false });
     const summary = q
-      ? `> 记录时间：${timeLabel}（来源：${SOURCE_LABELS[q.source] || q.source}）\n\n- 最新价：**${q.price.toFixed(2)}**（${q.change >= 0 ? "+" : ""}${q.change.toFixed(2)} / ${q.change_pct >= 0 ? "+" : ""}${q.change_pct.toFixed(2)}%）\n- 今开 / 昨收：${q.open.toFixed(2)} / ${q.prev_close.toFixed(2)}\n- 日内区间：${q.low.toFixed(2)} – ${q.high.toFixed(2)}\n- 成交额：${formatTurnover(q.turnover)}\n\n## 观察记录\n- [ ] `
-      : `> 记录时间：${timeLabel}\n\n## 观察记录\n- [ ] `;
+      ? `> 记录时间：${timeLabel}（来源：${SOURCE_LABELS[q.source] || q.source}）\n\n- 最新价：**${q.price.toFixed(2)}**（${q.change >= 0 ? "+" : ""}${q.change.toFixed(2)} / ${q.change_pct >= 0 ? "+" : ""}${q.change_pct.toFixed(2)}%）\n- 今开 / 昨收：${q.open.toFixed(2)} / ${q.prev_close.toFixed(2)}\n- 日内区间：${q.low.toFixed(2)} – ${q.high.toFixed(2)}\n- 成交额：${formatTurnover(q.turnover)}`
+      : `> 记录时间：${timeLabel}`;
     try {
-      const note = await api.createStockNote(symbol, name, summary);
+      const note = await api.createStockNote(symbol, name, "## 观察记录\n\n\n" + memoText(memos.data?.[symbol]) + summary);
       onCreatedNote?.(note);
       onToast(`已为「${name}」创建盯盘便签`);
     } catch {
@@ -722,8 +725,18 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                 return (
                   <React.Fragment key={item.symbol}>
                     <tr
-                      className="border-b transition hover:bg-black/5"
-                      style={{ borderColor: "var(--bq-border)" }}
+                      className="cursor-pointer border-b transition hover:bg-black/5"
+                      tabIndex={0} aria-expanded={selected === item.symbol}
+                      onClick={e => {
+                        if (!(e.target as Element).closest("button,input,select,a"))
+                          select(selected === item.symbol ? null : item.symbol);
+                      }}
+                      onKeyDown={e => {
+                        if (e.target === e.currentTarget && ["Enter", " "].includes(e.key)) {
+                          e.preventDefault(); e.currentTarget.click();
+                        }
+                      }}
+                      style={{ borderColor: "var(--bq-border)", background: selected === item.symbol ? "var(--bq-surface)" : undefined }}
                     >
                       <td className="px-3.5 py-2.5">
                         <div className="flex items-center gap-1.5">
@@ -737,7 +750,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                           <span className="text-[13px] font-medium">{q?.name || item.name}</span>
                         </div>
                         <div className="mt-0.5 font-mono text-[11px] opacity-55">
-                          {item.symbol.toUpperCase()} · {q ? SOURCE_LABELS[q.source] || q.source : "暂无报价"}
+                          {item.symbol.toUpperCase()} {memoText(memos.data?.[item.symbol]) ? "· 有备注" : "· 点击备注"} · {q ? SOURCE_LABELS[q.source] || q.source : "暂无报价"}
                         </div>
                       </td>
 
@@ -851,6 +864,11 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                       </td>
                     </tr>
 
+                    {selected === item.symbol && <tr>
+                      <td colSpan={7} className="border-b px-4 py-3" style={{borderColor:"var(--bq-border)"}}>
+                        {memos.editor(item.symbol)}
+                      </td>
+                    </tr>}
                     {/* Expandable Single-Stock Alert Drawer */}
                     {isExpanded && (
                       <tr

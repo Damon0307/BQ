@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use uuid::Uuid;
 
+mod transfer;
+
 pub struct StorageEngine {
     pub paths: PortablePaths,
     conn: Connection,
@@ -121,6 +123,7 @@ impl StorageEngine {
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS stock_memos(symbol TEXT PRIMARY KEY, fields TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS watchlist_items (
                 symbol TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -1367,8 +1370,14 @@ impl StorageEngine {
     }
 
     pub fn create_backup_zip(&self) -> Result<BackupInfo, String> {
-        let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
-        let filename = format!("bq-backup-{ts}-{}.zip", Uuid::new_v4().simple());
+        self.write_backup(false)
+    }
+
+    fn write_backup(&self, safety: bool) -> Result<BackupInfo, String> {
+        let now = chrono::Local::now();
+        let ts = now.format("%Y%m%d-%H%M%S");
+        let prefix = if safety { "bq-before-import" } else { "bq-backup" };
+        let filename = format!("{prefix}-{ts}-{}.zip", Uuid::new_v4().simple());
         let zip_path = self.paths.backups_dir.join(&filename);
         let mut tmp = tempfile::NamedTempFile::new_in(&self.paths.backups_dir)
             .map_err(|e| format!("无法创建临时备份: {e}"))?;
@@ -1396,6 +1405,9 @@ impl StorageEngine {
                 std::io::copy(&mut fs::File::open(&self.paths.config_path)?, &mut zip)?;
             }
             let market = serde_json::json!({
+                "saved_at": now.to_rfc3339(),
+                "reminders": self.list_reminders().map_err(std::io::Error::other)?,
+                "memos": self.stock_memos(None, None).map_err(std::io::Error::other)?,
                 "watchlist": self.list_watchlist().map_err(std::io::Error::other)?,
                 "alerts": self.list_price_alerts().map_err(std::io::Error::other)?,
             });
@@ -1418,7 +1430,7 @@ impl StorageEngine {
         // Retain the 10 most recent backups to keep portable folder lean.
         let mut backups = self.list_backups();
         backups.retain(|b| Self::managed_backup(&b.filename) && b.filename != filename);
-        if backups.len() > 9 {
+        if !safety && backups.len() > 9 {
             for old in backups.drain(9..) {
                 let _ = fs::remove_file(&old.path);
             }

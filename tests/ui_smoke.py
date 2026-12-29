@@ -131,5 +131,25 @@ with sync_playwright() as p:
  page.get_by_role("button",name="恢复到当前便签").click()
  page.wait_for_function("JSON.parse(localStorage.bq_portable_preview_v1).notes[0].content==='恢复测试正文'")
  print("PASS: simulated write failure keeps recovery snapshot and retry succeeds")
+ page.goto(url+"hub")
+ page.locator("aside button").filter(has_text="自命不凡").first.click()
+ row=page.locator("tr").filter(has_text="点击备注").first
+ row.locator("td").first.click()
+ page.get_by_placeholder("为什么关注它？").fill("测试买入逻辑")
+ page.wait_for_function("localStorage.bq_memos?.includes('测试买入逻辑')")
+ page.reload()
+ page.locator("aside button").filter(has_text="自命不凡").first.click()
+ row=page.locator("tr").filter(has_text="有备注").first
+ row.locator("td").first.click()
+ assert page.get_by_placeholder("为什么关注它？").input_value()=="测试买入逻辑"
+ row.locator('[title="将当前行情写入复盘便签"]').click()
+ page.wait_for_function("JSON.parse(localStorage.bq_portable_preview_v1).notes.some(n=>n.title.endsWith('盯盘笔记'))")
+ nid=page.evaluate("JSON.parse(localStorage.bq_portable_preview_v1).notes.find(n=>n.title.endsWith('盯盘笔记')).id")
+ page.goto(url+"note/"+nid)
+ page.wait_for_function("document.activeElement.tagName==='TEXTAREA'")
+ page.keyboard.insert_text("直接输入成功")
+ body=page.locator("textarea").first.input_value()
+ assert body.startswith("## 观察记录\n直接输入成功") and "测试买入逻辑" in body
+ print("PASS: inline memo persistence and stock note focus")
  b.close()
 server.shutdown()
