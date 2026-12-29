@@ -1,3 +1,4 @@
+import { flushMemos } from "./StockMemo";
 import { useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
@@ -18,6 +19,7 @@ export function BackupImport({ refresh }: { refresh: () => Promise<void> }) {
   async function pick() {
     wait(true); preview(undefined); fail(""); choose(false); file("");
     try {
+      await flushMemos();
       if (!isTauriRuntime()) throw Error("导入备份请使用 Windows 便携版");
       const p = await open({multiple:false, filters:[{name:"BQ 备份",extensions:["zip"]}]});
       if (!p) return;
@@ -31,6 +33,7 @@ export function BackupImport({ refresh }: { refresh: () => Promise<void> }) {
     if (!plan || busy || plan.backup) return;
     wait(true); fail("");
     try {
+      await flushMemos();
       const result = await invoke<Plan>("import_backup",{path,mode:replace?"replace":"merge",token:plan.token});
       preview(result);
       try { await refresh(); } catch { fail("数据已导入，请重新打开管理中心刷新列表"); }

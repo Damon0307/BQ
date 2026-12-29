@@ -68,7 +68,18 @@ impl StorageEngine {
         let mut extra = Extras::default();
         let mut changes = Vec::new();
         let (mut notes,mut conflicts,mut same,mut assets) = (0,0,0,0);
+        let mut copies = HashMap::new();
         self.sync_from_disk()?;
+        // Local records can change while the confirmation dialog is open.
+        let memos: std::collections::BTreeMap<_,_> =
+            self.stock_memos(None,None)?.into_iter().collect();
+        let mut reminders = self.list_reminders()?;
+        reminders.sort_by(|a,b| a.id.cmp(&b.id));
+        let mut alerts = self.list_price_alerts()?;
+        alerts.sort_by(|a,b| a.id.cmp(&b.id));
+        let mut stocks = self.list_watchlist()?;
+        stocks.sort_by(|a,b| a.symbol.cmp(&b.symbol));
+        digest.update(serde_json::to_vec(&(memos, reminders, alerts, stocks)).map_err(err)?);
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i).map_err(err)?;
             let name = entry.name().to_owned();
@@ -138,9 +149,11 @@ impl StorageEngine {
                     old=Some(original);
                 } else {
                     let hash=Sha256::digest(&data);
+                    let source_id = note.id.clone();
                     note.id=Uuid::from_slice(&hash[..16]).map_err(err)?.to_string();
-                    if self.get_raw_note(&note.id)?.is_some() { continue; }
                     note.title.push_str("（导入副本）");
+                    copies.insert(source_id, (note.id.clone(),note.title.clone()));
+                    if self.get_raw_note(&note.id)?.is_some() { continue; }
                     data=serialize_note_markdown(&note)?.into_bytes();
                 }
             }
@@ -155,6 +168,12 @@ impl StorageEngine {
         for (s,v) in &extra.memos { check_memo(s,v)?; }
         if extra.watchlist.iter().any(|w| !valid_symbol(&w.symbol)) || extra.alerts.iter().any(|a| !valid_symbol(&a.symbol)) {
             return Err("无效的自选股代码".into());
+        }
+        for reminder in &mut extra.reminders {
+            if let Some((id,title)) = copies.get(&reminder.note_id) {
+                reminder.note_id.clone_from(id);
+                reminder.note_title.clone_from(title);
+            }
         }
         let fingerprint=hex::encode(digest.finalize());
         let mut result=serde_json::json!({"token":fingerprint,"saved":extra.saved_at,"notes":notes,
@@ -253,7 +272,21 @@ mod tests {
         let imported=work.get_raw_note(&note.id).unwrap().unwrap();
         let raw=fs::read_to_string(&imported.file_path).unwrap();
         fs::write(&imported.file_path,raw.replace("家庭版","工作版")).unwrap();
-        assert_eq!(run(&mut work,"merge")["conflicts"],1);
+        // Add a reminder to the source archive only, then verify its destination.
+        let path2 = {
+            home.upsert_reminder(Reminder {
+                id:"home-rem".into(), note_id:note.id.clone(), note_title:note.title.clone(),
+                fire_at:"2035-01-01T00:00:00Z".into(), repeat_rule:"none".into(),
+                enabled:true, last_fired_at:None,
+            }).unwrap();
+            home.create_backup_zip().unwrap().path
+        };
+        let plan=work.transfer(&path2,"preview",None,|_|false).unwrap();
+        assert_eq!(plan["conflicts"],1);
+        work.transfer(&path2,"merge",plan["token"].as_str(),|_|false).unwrap();
+        let rem=work.list_reminders().unwrap().into_iter().find(|r|r.id=="home-rem").unwrap();
+        assert_ne!(rem.note_id,note.id);
+        assert!(work.get_raw_note(&rem.note_id).unwrap().unwrap().title.ends_with("（导入副本）"));
         let count=||fs::read_dir(&work.paths.notes_dir).unwrap().count();
         let n=count();
         run(&mut work,"merge");
@@ -263,6 +296,39 @@ mod tests {
         assert!(work.transfer(&path,"replace",plan["token"].as_str(),|_|true).is_err());
         run(&mut work,"replace");
         assert_eq!(fs::read_to_string(&imported.file_path).unwrap(),raw);
+    }
+
+    #[test]
+    fn stale_preview_cannot_replace_newer_memo() {
+        let dir=tempfile::tempdir().unwrap();
+        let mut db=StorageEngine::open(Some(dir.path().into())).unwrap();
+        let save=|db:&StorageEngine,s:&str| db.stock_memos(Some("sh603200".into()),
+            Some([s.to_string(),String::new(),String::new()])).unwrap();
+        save(&db,"旧");
+        let path=db.create_backup_zip().unwrap().path;
+        let plan=db.transfer(&path,"preview",None,|_|false).unwrap();
+        save(&db,"新");
+        assert!(db.transfer(&path,"replace",plan["token"].as_str(),|_|false).unwrap_err().contains("数据已变化"));
+        assert_eq!(db.stock_memos(None,None).unwrap()["sh603200"][0],"新");
+    }
+
+    #[test]
+    fn index_failure_rolls_back_files_and_market_data() {
+        let a=tempfile::tempdir().unwrap();
+        let b=tempfile::tempdir().unwrap();
+        let mut src=StorageEngine::open(Some(a.path().into())).unwrap();
+        let mut dst=StorageEngine::open(Some(b.path().into())).unwrap();
+        let n=src.create_note(None,Some("模拟写入失败".into()),None).unwrap();
+        src.stock_memos(Some("sh603200".into()),Some(["外部".into(),String::new(),String::new()])).unwrap();
+        let path=src.create_backup_zip().unwrap().path;
+        let before=fs::read_dir(&dst.paths.notes_dir).unwrap().count();
+        let plan=dst.transfer(&path,"preview",None,|_|false).unwrap();
+        dst.conn.execute_batch("CREATE TEMP TRIGGER reject_import BEFORE INSERT ON notes_meta
+            BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;").unwrap();
+        assert!(dst.transfer(&path,"merge",plan["token"].as_str(),|_|false).unwrap_err().contains("simulated failure"));
+        assert_eq!(fs::read_dir(&dst.paths.notes_dir).unwrap().count(),before);
+        assert!(dst.get_raw_note(&n.id).unwrap().is_none());
+        assert!(dst.stock_memos(None,None).unwrap().is_empty());
     }
 
     #[test]

@@ -1,4 +1,10 @@
-# BQ · Windows 便携便签工具（青瓦炊烟版）
+# BQ · Windows 便携便签工具
+
+**个人版 v1.0.0**　[下载 BQ.exe](https://github.com/Damon0307/BQ/releases/download/v1.0.0/BQ.exe) · [完整便携包](https://github.com/Damon0307/BQ/releases/download/v1.0.0/BQ-portable-win64.zip)
+
+升级前请先备份并彻底退出 BQ，保留原 data 文件夹，仅替换 BQ.exe。请勿在两台电脑同时写入同一个同步目录。
+
+跨电脑迁移时，在来源电脑「立即备份」，在目标电脑「导入备份」选取生成的 ZIP。默认合并会为冲突便签生成副本，其他冲突保留本机记录。覆盖只替换相同 ID 或股票代码的记录，保留本机独有数据。加密冲突请选择合并。导入前的独立备份以 bq-before-import 开头，不参与普通备份轮换。导入保留本机设置，不迁移剪贴板、回收站、历史版本或恢复草稿。压缩包及解压总量各限 256 MB，仅导入自己信任的 BQ 备份。
 
 基于 **Tauri 2 (Rust + WebView2) + React + TypeScript + Tailwind CSS** 打造的 Windows 绿色便携桌面便签工具。
 
