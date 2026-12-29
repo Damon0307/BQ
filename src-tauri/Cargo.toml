@@ -1,6 +1,6 @@
 [package]
 name = "bq-notes"
-version = "0.3.13"
+version = "0.3.14"
 description = "BQ - Windows Portable Sticky Notes with Celadon Smoke & Tibet Snow Mountain Themes"
 authors = ["BQ Contributors"]
 edition = "2021"

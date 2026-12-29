@@ -220,6 +220,8 @@ impl Default for ShortcutConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default)]
+    pub appearance: std::collections::BTreeMap<String,String>,
     pub default_skin: SkinId,
     pub default_paper_color: String,
     #[serde(default = "default_celadon_watermark")]
@@ -268,6 +270,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            appearance: Default::default(),
             default_skin: SkinId::ClassicPaper,
             default_paper_color: "celadon".into(),
             default_celadon_watermark: default_celadon_watermark(),

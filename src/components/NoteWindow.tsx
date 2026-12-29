@@ -1,3 +1,4 @@
+import {useSnap} from "../lib/useSnap";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownWideNarrow,
@@ -54,6 +55,7 @@ import { RevisionDrawer } from "./RevisionDrawer";
 import { SkinPicker } from "./SkinPicker";
 
 interface NoteWindowProps {
+  appearance?: Record<string,string>;
   note: Note;
   inkFontStyle?: InkFontStyle | string;
   sealChar?: string;
@@ -73,6 +75,7 @@ interface NoteWindowProps {
 
 export const NoteWindow: React.FC<NoteWindowProps> = ({
   note,
+  appearance,
   inkFontStyle = "sans",
   sealChar = "钉",
   workspaces = ["默认", "工作", "生活", "灵感"],
@@ -689,8 +692,10 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     void commitUpdate({ opacity: nextOpacity });
   };
 
+  const {guide,drag} = useSnap(isStandaloneWindow && isTauriRuntime() && appearance?.snap!=="off" && note.edge_dock==="none");
   const handleHeaderMouseDown = async (e: React.MouseEvent) => {
     if (isStandaloneWindow && isTauriRuntime()) {
+      if(e.button===0 && e.detail===1 && !(e.target as HTMLElement).closest("button,input,.bq-no-drag"))drag.current?.(e.altKey);
       await startWindowDragSafely(e);
     } else if (
       onStartDragPreview &&
@@ -872,6 +877,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
     <div
       ref={rootRef}
       className={`bq-skin bq-note flex h-full w-full flex-col ${reminderAlert ? "bq-reminder-alert" : ""}`}
+      data-density={appearance?.density}
       data-skin={note.skin}
       data-paper={note.paper_color}
       data-ink-variant={note.ink_variant}
@@ -898,6 +904,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
         />
       )}
 
+      {guide&&<div aria-hidden="true" className="absolute inset-0 pointer-events-none z-50" style={{borderBlock:guide.includes("y")?"2px solid var(--bq-accent)":"",borderInline:guide.includes("x")?"2px solid var(--bq-accent)":""}}/>}
       {/* Custom Frameless Title Bar */}
       <header
         className="bq-drag-region relative z-20 flex h-[44px] shrink-0 cursor-move items-center justify-between gap-2 px-3"

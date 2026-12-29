@@ -1161,6 +1161,40 @@ mod tests {
                 );
             }
         }
-        assert_eq!(count, 71, "Expected 71 Tauri commands, found {count}");
+        assert_eq!(count, 73, "Expected 73 Tauri commands, found {count}");
     }
+}
+
+#[tauri::command]
+pub async fn export_original_image(app:AppHandle,asset_ref:String)->Result<String,String>{
+    run_blocking(move||{
+        let (path,dir)={
+            let state=app.state::<AppState>();
+            let guard=state.storage.lock().map_err(|e|e.to_string())?;
+            (guard.resolve_asset_abs_path(&asset_ref)?,guard.paths.exports_dir.clone())
+        };
+        let ext=path.extension().and_then(|v|v.to_str()).unwrap_or("");
+        if !matches!(ext,"png"|"jpg"|"jpeg"|"gif"|"webp"|"bmp") {return Err("不支持的图片类型".into());}
+        let output=dir.join(format!("BQ-{}.{}",uuid::Uuid::new_v4(),ext));
+        let mut temp=tempfile::NamedTempFile::new_in(&dir).map_err(|e|e.to_string())?;
+        let mut source=std::fs::File::open(path).map_err(|e|e.to_string())?;
+        std::io::copy(&mut source,&mut temp).map_err(|e|e.to_string())?;
+        temp.as_file().sync_all().map_err(|e|e.to_string())?;
+        temp.persist_noclobber(&output).map_err(|e|e.to_string())?;
+        Ok(output.to_string_lossy().into_owned())
+    }).await
+}
+
+#[tauri::command]
+pub async fn snap_neighbors(app:AppHandle,window:tauri::WebviewWindow)->Result<Vec<[i32;4]>,String>{
+    run_blocking(move||{
+        let mut rects=Vec::new();
+        for (name,w) in app.webview_windows(){
+            if name==window.label() || !name.starts_with("note-") || !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(true){continue}
+            if let (Ok(p),Ok(s))=(w.outer_position(),w.outer_size()){
+                rects.push([p.x,p.y,s.width as i32,s.height as i32]);
+            }
+        }
+        Ok(rects)
+    }).await
 }

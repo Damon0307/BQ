@@ -123,6 +123,7 @@ export interface CustomFontInfo {
 }
 
 export interface AppConfig {
+  appearance?: Record<string,string>;
   default_skin: SkinId;
   default_paper_color: string;
   default_celadon_watermark: string;

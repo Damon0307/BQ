@@ -153,6 +153,7 @@ const StandaloneNoteView: React.FC<{ noteId: string }> = ({ noteId }) => {
     <div className="h-screen w-screen p-0.5">
       <NoteWindow
         note={note}
+        appearance={config?.appearance}
         inkFontStyle={config?.ink_font_style}
         sealChar={config?.seal_char}
         workspaces={config?.workspaces}

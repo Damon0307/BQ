@@ -617,6 +617,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   return (
     <div
       className="bq-skin bq-hub flex h-full w-full flex-col"
+      data-density={config?.appearance?.density}
       data-skin={activeSkin}
       data-paper={config?.default_paper_color ?? "celadon"}
       data-ink-variant={config?.default_ink_variant ?? "glacier"}
@@ -648,7 +649,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.13" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.14" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -674,7 +675,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.13 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.14 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -1516,6 +1517,16 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   }}
                 />
 
+                <section className="space-y-2">
+                  <h4 className="font-semibold">风景浓度</h4>
+                  <div className="flex gap-2">
+                    {["淡雅","标准","浓郁"].map(level=><button key={level} aria-pressed={(config.appearance?.density??"标准")===level}
+                     className="rounded-lg border py-1 flex-1" style={{background:(config.appearance?.density??"标准")===level?"var(--bq-accent-soft)":"transparent",borderColor:"var(--bq-border)"}}
+                     onClick={()=>void handleUpdateConfig(prev=>({appearance:{...prev.appearance,density:level}}))}>{level}</button>)}
+                  </div>
+                  <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={config.appearance?.snap!=="off"}
+                   onChange={e=>{const snap=e.target.checked?"on":"off";void handleUpdateConfig(prev=>({appearance:{...prev.appearance,snap}}))}}/>便签磁吸对齐（按住 Alt 开始拖动可跳过）</label>
+                </section>
                 {/* Global Typography & Readability Controls */}
                 <div
                   className="space-y-3 border-t pt-3.5 text-sm"

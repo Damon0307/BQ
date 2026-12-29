@@ -344,3 +344,14 @@
 .bq-sample>.bq-village .bq-subject {width:48%}
 .bq-skin[data-skin="minimal-light"] {background-image:linear-gradient(148deg,#fff 36%,#edf3fb)}
 .bq-skin[data-skin="midnight-dark"] {background-image:radial-gradient(ellipse at 95% 95%,#283447,transparent 65%)}
+
+.bq-grid-scroll{overflow:auto;max-width:100%;margin:.7em 0}
+.bq-grid-scroll table{border-collapse:collapse;min-width:100%;font-size:.92em;font-variant-numeric:tabular-nums}
+.bq-grid-scroll td{padding:.28em .6em;border:1px solid var(--bq-border);white-space:pre;user-select:text}
+.bq-grid-scroll tr:first-child{background:var(--bq-accent-soft);font-weight:600}
+.bq-grid-scroll tr:nth-child(even){background:var(--bq-code-bg)}
+
+.bq-skin[data-density="淡雅"]>.bq-scene{opacity:.21}
+.bq-skin[data-density="浓郁"]>.bq-scene{opacity:.64}
+.bq-note[data-density="浓郁"]:focus-within>.bq-scene{opacity:.4}
+.bq-note[data-density="淡雅"]:focus-within>.bq-scene{opacity:.16}
