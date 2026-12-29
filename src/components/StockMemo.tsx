@@ -7,6 +7,13 @@ type Memos = Record<string, string[]>;
 let pending = Promise.resolve();
 const dirty = new Map<string, string[]>();
 
+export async function flushMemos() {
+  await pending;
+  if (dirty.size) {
+    throw new Error("有盯盘备注未保存，请在盯盘页展开备注并重试");
+  }
+}
+
 export async function readMemos(): Promise<Memos> {
   await pending;
   const saved = isTauriRuntime()
@@ -43,7 +50,7 @@ export function useMemos(onToast: (s: string) => void) {
         ...JSON.parse(localStorage.getItem("bq_memos") || "{}"), [symbol]: values
       }));
       if (dirty.get(symbol) === values) dirty.delete(symbol);
-      if (!dirty.size) indicate("已保存");
+      indicate(dirty.size ? "仍有备注待保存" : "已保存");
     }).catch(() => {
       indicate("保存失败，请重试");
       onToast("备注未保存，请检查磁盘后重试");

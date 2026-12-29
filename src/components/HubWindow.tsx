@@ -1,3 +1,4 @@
+import { flushMemos } from "./StockMemo";
 import { BackupImport } from "./BackupImport";
 import {Landscape,useView} from "./Seasons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -534,11 +535,12 @@ export const HubWindow: React.FC<HubWindowProps> = ({
 
   const handleCreateBackup = async () => {
     try {
+      await flushMemos();
       const info = await api.createBackup();
       await refreshAll();
       showToast(`备份完成：${info.filename}`);
-    } catch {
-      showToast("创建备份失败");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : errorMessage(e, "创建备份失败"));
     }
   };
 
@@ -658,7 +660,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.16" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v1.0.0" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -684,7 +686,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.16 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v1.0.0 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
