@@ -1,3 +1,4 @@
+import { NoteSummary } from "./NoteImage";
 import React, { useMemo, useState } from "react";
 import {
   CalendarDays,
@@ -327,11 +328,9 @@ export const CalendarTimelineView: React.FC<CalendarTimelineViewProps> = ({
                       </div>
                     </div>
 
-                    <p className="line-clamp-3 whitespace-pre-wrap text-sm leading-[1.68] opacity-85">
-                      {note.locked && !note.is_unlocked
-                        ? "🔒 此便签内容已采用 AES-256-GCM 加密保护，打开后输入密码查看。"
-                        : stripInlineMarkdown(note.content || "（空白便签）")}
-                    </p>
+                    {note.locked && !note.is_unlocked
+                      ? <p className="text-sm opacity-75">🔒 已加密，打开后输入密码查看。</p>
+                      : <NoteSummary text={note.content} format={stripInlineMarkdown}/>} 
 
                     {note.tags.length > 0 && (
                       <div className="mt-2.5 flex flex-wrap gap-1.5">

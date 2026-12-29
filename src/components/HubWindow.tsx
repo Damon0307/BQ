@@ -16,6 +16,8 @@ import {
   LayoutGrid,
   Lock,
   Minus,
+  Square,
+  Copy,
   PanelRight,
   Pin,
   Plus,
@@ -49,6 +51,7 @@ import {
   SkinId,
   TodoItem,
 } from "../types";
+import { NoteSummary } from "./NoteImage";
 import { CalendarTimelineView } from "./CalendarTimelineView";
 import { ClipboardPanel } from "./ClipboardPanel";
 import {
@@ -127,6 +130,27 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   onSwitchToDesktopStage,
   onOpenQuickCapturePreview,
 }) => {
+  const [maximized,setMaximized] = useState(false);
+  useEffect(()=>{
+    if (!isTauriRuntime()) return;
+    const win=getCurrentWindow();
+    let disposed=false;
+    const sync=()=>void win.isMaximized().then(value=>{
+      if (!disposed) setMaximized(value);
+    }).catch(()=>{});
+    sync();
+    const off=win.onResized(sync);
+    return ()=>{disposed=true;void off.then(fn=>fn());};
+  },[]);
+  const toggleMax = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const win=getCurrentWindow();
+      if (await win.isMaximized()) await win.unmaximize();
+      else await win.maximize();
+      setMaximized(await win.isMaximized());
+    } catch { showToast("窗口大小调整失败，请重试"); }
+  };
   const [tab, setTab] = useState<HubTab>("notes");
   const [notes, setNotes] = useState<Note[]>([]);
   const [trashNotes, setTrashNotes] = useState<Note[]>([]);
@@ -575,9 +599,12 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           borderBottom: "1px solid var(--bq-border)",
         }}
         onMouseDown={(e) => void startWindowDragSafely(e)}
+        onDoubleClick={(e)=>{
+          if (!(e.target as Element).closest(".bq-no-drag,button,input")) void toggleMax();
+        }}
       >
-        <div className="flex items-center gap-3">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.8" />
+        <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.9" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -588,7 +615,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
               </span>
               {(config?.show_lunar_calendar ?? true) && (
                 <span
-                  className="hidden rounded-full px-2.5 py-0.5 text-xs sm:inline-block"
+                  className="hidden rounded-full px-2.5 py-0.5 text-xs lg:inline-block"
                   style={{
                     background: "var(--bq-accent-soft)",
                     color: "var(--bq-accent)",
@@ -603,14 +630,14 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.8 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.9 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
 
         {/* Quick Global Actions */}
         <div
-          className="bq-no-drag relative flex items-center gap-2"
+          className="bq-no-drag relative flex shrink-0 items-center gap-1 whitespace-nowrap lg:gap-2"
           onMouseDown={(e) => e.stopPropagation()}
         >
           {!isTauriRuntime() && onSwitchToDesktopStage && (
@@ -762,6 +789,12 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 title="最小化"
               >
                 <Minus size={15} />
+              </button>
+              <button type="button" onClick={()=>void toggleMax()}
+                title={maximized?"还原窗口":"最大化"}
+                aria-label={maximized?"还原窗口":"最大化"}
+                className="rounded p-2 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer">
+                {maximized ? <Copy size={14}/> : <Square size={14}/>}
               </button>
               <button
                 type="button"
@@ -1099,13 +1132,9 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                             </div>
                           </div>
 
-                          <p className="line-clamp-4 whitespace-pre-wrap text-sm leading-[1.68] opacity-85">
-                            {note.locked && !note.is_unlocked
-                              ? "🔒 此便签内容已采用 AES-256-GCM 加密保护，打开后输入密码查看。"
-                              : (note.content || "（空白便签）")
-                                  .replace(/\*\*([^*]+)\*\*/g, "$1")
-                                  .replace(/`([^`]+)`/g, "$1")}
-                          </p>
+                          {note.locked && !note.is_unlocked
+                            ? <p className="text-sm opacity-75">🔒 已加密，打开后输入密码查看。</p>
+                            : <NoteSummary text={note.content}/>} 
 
                           {note.tags.length > 0 && (
                             <div className="mt-2.5 flex flex-wrap gap-1.5">

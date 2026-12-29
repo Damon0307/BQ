@@ -97,6 +97,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   const dockTimerRef = useRef<number | null>(null);
   const fontTimerRef = useRef<number | null>(null);
   const opacityTimerRef = useRef<number | null>(null);
+  const imageTask = useRef<Promise<void> | null>(null);
   const closing = useRef(false);
   const [saveError, setSaveError] = useState("");
   const dirtyRef = useRef(false);
@@ -414,6 +415,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
   };
 
   const saveBeforeLeaving = async () => {
+    if (imageTask.current) await imageTask.current;
     await flushPendingSave();
     await saveQueue.onIdle();
     return !dirtyRef.current && saveQueue.pendingCount === 0;
@@ -819,6 +821,11 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
 
           <div className="relative z-10 min-h-0 flex-1 overflow-hidden">
             <NoteEditor
+              key={note.id}
+              onImageTask={task=>{
+                imageTask.current=task;
+                void task.finally(()=>{if(imageTask.current===task) imageTask.current=null;});
+              }}
               content={content}
               skin={note.skin}
               fontSize={note.font_size || 16}
@@ -826,7 +833,7 @@ export const NoteWindow: React.FC<NoteWindowProps> = ({
               allNoteTitles={allNoteTitles}
               onChange={(next) => {
                 setContent(next);
-                scheduleContentSave(title, next);
+                scheduleContentSave(latestDraftRef.current.title, next);
               }}
               onChangeFontSize={(sz) => void commitUpdate({ font_size: sz })}
               onOpenWikiLink={(t) => void handleOpenWikiLink(t)}

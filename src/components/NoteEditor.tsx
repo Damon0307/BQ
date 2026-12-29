@@ -10,6 +10,8 @@ import {
   Minus,
   Quote,
 } from "lucide-react";
+import { ResolvedImage } from "./NoteImage";
+import { splitNote, joinNote, insertImage } from "../lib/noteImages";
 import { api } from "../lib/api";
 import { extractLineCalculation } from "../lib/calc";
 import { parseMarkdownLines, toggleTodoLineClient } from "../lib/markdown";
@@ -25,6 +27,7 @@ interface NoteEditorProps {
   onChangeFontSize?: (nextSize: number) => void;
   onOpenWikiLink?: (title: string) => void;
   onToggleMode: () => void;
+  onImageTask?: (task: Promise<void>) => void;
 }
 
 /**
@@ -95,46 +98,6 @@ function renderInline(
   return tokens;
 }
 
-const ResolvedImage: React.FC<{ src: string; alt: string }> = ({ src, alt }) => {
-  const [url, setUrl] = useState<string>("");
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let mounted = true;
-    setFailed(false);
-    api
-      .readAssetDataUrl(src)
-      .then((resolved) => {
-        if (!mounted) return;
-        if (resolved) setUrl(resolved);
-        else setFailed(true);
-      })
-      .catch(() => {
-        if (mounted) setFailed(true);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [src]);
-
-  if (failed) {
-    return (
-      <div className="my-1.5 rounded-md border border-dashed px-3 py-2 text-xs opacity-65">
-        图片附件加载失败 ({alt || src})
-      </div>
-    );
-  }
-
-  if (!url) {
-    return (
-      <div className="my-1.5 rounded-md border border-dashed px-3 py-2 text-xs opacity-60">
-        加载图片附件 ({alt || src})...
-      </div>
-    );
-  }
-  return <img src={url} alt={alt} className="max-h-60 object-contain" />;
-};
-
 const CalcPill: React.FC<{ lineText: string }> = ({ lineText }) => {
   const [copied, setCopied] = useState(false);
   const calc = useMemo(() => extractLineCalculation(lineText), [lineText]);
@@ -167,26 +130,51 @@ const CalcPill: React.FC<{ lineText: string }> = ({ lineText }) => {
 };
 
 export const NoteEditor: React.FC<NoteEditorProps> = ({
-  content,
+  content: whole,
   skin,
   fontSize = 16,
   mode,
   allNoteTitles = [],
-  onChange,
+  onChange: publish,
+  onImageTask,
   onChangeFontSize,
   onOpenWikiLink,
   onToggleMode,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  // Always read latest content inside async callbacks (e.g. image paste finishing after typing).
-  const contentRef = useRef(content);
-  contentRef.current = content;
+  const [active,setActive] = useState(0);
+  const [pending,setPending] = useState<{index:number;url:string}|null>(null);
+  const [pasteError,setPasteError] = useState("");
+  const fields = useRef<(HTMLTextAreaElement|null)[]>([]);
+  const blocks = useMemo(()=>splitNote(whole),[whole]);
+  const index = Math.min(active,blocks.length-1);
+  const latest = useRef({whole,publish});
+  latest.current = {whole,publish};
+  const content = mode === "edit" ? blocks[index].text : whole;
+  const editBlock = (i:number,value:string) => {
+    const list = splitNote(latest.current.whole);
+    if (!list[i]) return;
+    list[i].text = value;
+    latest.current.whole=joinNote(list);
+    latest.current.publish(latest.current.whole);
+  };
+  const onChange = (value:string) => mode === "edit" ? editBlock(index,value) : publish(value);
   const [wikiSuggest, setWikiSuggest] = useState<{
     query: string;
     startIdx: number;
   } | null>(null);
   const isWarmAccent = skin === "tibet-snow";
   const clampedSize = Math.min(28, Math.max(12, fontSize || 16));
+
+  useEffect(()=>{
+    if (mode!=="edit" || CSS.supports("field-sizing","content")) return;
+    const resize=()=>fields.current.forEach(el=>{
+      if(el){el.style.height="auto";el.style.height=el.scrollHeight+"px";}
+    });
+    resize();
+    window.addEventListener("resize",resize);
+    return ()=>window.removeEventListener("resize",resize);
+  },[whole,mode,clampedSize]);
 
   const filteredWikiTitles = useMemo(() => {
     if (!wikiSuggest) return [];
@@ -258,8 +246,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     });
   };
 
-  const handleTextChange = (nextVal: string, cursorPos: number) => {
-    onChange(nextVal);
+  const handleTextChange = (nextVal: string, cursorPos: number, i:number) => {
+    editBlock(i,nextVal);
     // Detect `[[` wikilink autocomplete trigger
     const before = nextVal.slice(0, cursorPos);
     const openIdx = before.lastIndexOf("[[");
@@ -289,39 +277,48 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     });
   };
 
-  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    for (const item of Array.from(items)) {
-      if (item.type.startsWith("image/")) {
-        e.preventDefault();
-        const file = item.getAsFile();
-        if (!file) return;
-        const ext = item.type.split("/")[1] || "png";
-        const reader = new FileReader();
-        reader.onload = async () => {
-          const dataUrl = String(reader.result || "");
-          try {
-            const relPath = await api.savePastedImage(dataUrl, ext);
-            // Use contentRef.current rather than the stale closure `content` so text typed
-            // while the image was being encoded/saved is never overwritten.
-            const latest = contentRef.current;
-            const el = textareaRef.current;
-            const rawStart = el?.selectionStart ?? latest.length;
-            const rawEnd = el?.selectionEnd ?? rawStart;
-            const start = Math.max(0, Math.min(rawStart, latest.length));
-            const end = Math.max(start, Math.min(rawEnd, latest.length));
-            const snippet = `\n![](${relPath})\n`;
-            const next = latest.slice(0, start) + snippet + latest.slice(end);
-            onChange(next);
-          } catch (err) {
-            console.error("Failed to save pasted image:", err);
-          }
-        };
-        reader.readAsDataURL(file);
-        return;
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>, i:number) => {
+    const file=Array.from(e.clipboardData.items).find(item=>item.type.startsWith("image/"))?.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    if (pending) { setPasteError("上一张图片正在保存，请稍后再粘贴。"); return; }
+    const el=e.currentTarget;
+    const start=el.selectionStart, end=el.selectionEnd, before=el.value;
+    const url=URL.createObjectURL(file);
+    setPasteError("");
+    setPending({index:i,url});
+    requestAnimationFrame(()=>el.nextElementSibling?.scrollIntoView({block:"nearest"}));
+    const task=(async()=>{
+      try {
+        const data = await new Promise<string>((resolve,reject)=>{
+          const reader=new FileReader();
+          reader.onload=()=>resolve(String(reader.result));
+          reader.onerror=reader.onabort=()=>reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+        const path=await api.savePastedImage(data,file.type.split("/")[1] || "png");
+        const current=splitNote(latest.current.whole)[i]?.text;
+        if (current === undefined) throw Error("编辑位置已改变");
+        // Never overwrite text entered while a slow disk was writing the attachment.
+        const pos=current.startsWith(before.slice(0,start)) ? start : Math.min(el.selectionStart,current.length);
+        const cut=current===before ? end : pos;
+        const cursor=Math.max(0,el.selectionStart-cut);
+        const focused=document.activeElement===el;
+        editBlock(i,insertImage(current,pos,cut,path));
+        if (focused) requestAnimationFrame(()=>{
+          const target=fields.current[i+1];
+          target?.focus({preventScroll:true});
+          target?.setSelectionRange(cursor,cursor);
+          target?.scrollIntoView({block:"nearest"});
+        });
+      } catch {
+        setPasteError("图片未能保存，请检查便携目录的写入权限并重新粘贴。");
+      } finally {
+        URL.revokeObjectURL(url);
+        setPending(null);
       }
-    }
+    })();
+    onImageTask?.(task);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -472,21 +469,40 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           )}
         </div>
 
-        <textarea
-          ref={textareaRef}
-          value={content}
-          onChange={(e) => handleTextChange(e.target.value, e.target.selectionStart)}
-          onPaste={handlePaste}
-          onKeyDown={handleKeyDown}
-          placeholder="写点什么... 支持 Markdown、- [ ] 待办、= 算式速算、[[双链]] 与 Ctrl+V 贴图"
-          className="h-full w-full flex-1 resize-none bg-transparent px-4 py-3.5 leading-[1.82] tracking-[0.015em] outline-none placeholder:opacity-45"
-          style={{
-            color: "var(--bq-text)",
-            fontFamily: "var(--bq-font-body)",
-            fontSize: `${clampedSize}px`,
-          }}
-          spellCheck={false}
-        />
+        {pasteError && <p role="alert" className="px-4 py-1 text-xs text-amber-600">{pasteError}</p>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5" onClick={e=>{
+          if(e.target===e.currentTarget) fields.current[blocks.length-1]?.focus();
+        }}>
+          {blocks.map((part,i)=><React.Fragment key={i}>
+            <textarea
+              ref={el=>{fields.current[i]=el;if(i===index)textareaRef.current=el;}}
+              rows={1} aria-label={"便签正文 "+(i+1)}
+              value={part.text}
+              onFocus={e=>{textareaRef.current=e.currentTarget;setActive(i);if(i!==index)setWikiSuggest(null);}}
+              onChange={e=>handleTextChange(e.target.value,e.target.selectionStart,i)}
+              onPaste={e=>handlePaste(e,i)}
+              onKeyDown={handleKeyDown}
+              placeholder={blocks.length===1 ? "写点什么… 支持 Markdown、待办和 Ctrl+V 贴图" : ""}
+              className="bq-text-block block w-full resize-none bg-transparent leading-[1.82] tracking-[0.015em] outline-none placeholder:opacity-45"
+              style={{ color:"var(--bq-text)",fontFamily:"var(--bq-font-body)",fontSize:clampedSize,
+                minHeight:blocks.length===1 && !pending ? "100%" : "1.82em" }}
+              spellCheck={false}
+            />
+            {pending?.index===i && <img src={pending.url} alt="正在保存图片" className="max-h-48 max-w-full rounded"/>}
+            {part.image && <div className="group relative">
+              <ResolvedImage key={part.image.src} src={part.image.src} alt={part.image.alt}/>
+              <button type="button" title="移除这张图片" aria-label="移除这张图片" disabled={!!pending}
+                className="absolute right-1 top-1 rounded bg-black/65 px-2 py-1 text-xs text-white opacity-0 hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
+                onClick={()=>{
+                  const next=splitNote(whole);
+                  next[i].image=undefined;
+                  publish(joinNote(next));
+                  setActive(i);
+                  requestAnimationFrame(()=>fields.current[i]?.focus());
+                }}>移除</button>
+            </div>}
+          </React.Fragment>)}
+        </div>
 
         {/* Inline [[Wikilink]] Autocomplete Popover */}
         {wikiSuggest && filteredWikiTitles.length > 0 && (

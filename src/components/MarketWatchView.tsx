@@ -3,14 +3,12 @@ import {
   Bell,
   BellOff,
   CheckCheck,
-  ChevronDown,
   FilePlus2,
   Pin,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
-  Server,
   Trash2,
   X,
 } from "lucide-react";
@@ -19,7 +17,6 @@ import {
   MarketColorScheme,
   MarketConfig,
   MarketSnapshot,
-  MarketSourceMode,
   Note,
   PriceAlert,
   PriceAlertCondition,
@@ -38,7 +35,8 @@ interface MarketWatchViewProps {
 }
 
 const SOURCE_LABELS: Record<string, string> = {
-  auto: "自动主备",
+  auto: "自动",
+  mixed: "多源补全",
   tencent: "腾讯源",
   sina: "新浪源",
   eastmoney: "东财源",
@@ -101,8 +99,8 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   const [showSuggest, setShowSuggest] = useState(false);
   const [adding, setAdding] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [probing, setProbing] = useState(false);
-  const [showSourcePanel, setShowSourcePanel] = useState(false);
+
+
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
 
   // Add-alert form state for the currently expanded stock
@@ -115,7 +113,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   const [savingAlert, setSavingAlert] = useState(false);
 
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
-  const sourceWrapRef = useRef<HTMLDivElement | null>(null);
+
   const initialFetchedRef = useRef(false);
 
   const cfg: MarketConfig = snapshot?.config ?? {
@@ -127,7 +125,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   const watchlist = snapshot?.watchlist ?? [];
   const alerts = snapshot?.alerts ?? [];
   const alertLogs = snapshot?.alert_logs ?? [];
-  const sourceHealth = snapshot?.source_health ?? [];
+
 
   const quoteMap = useMemo(() => {
     const map = new Map<string, StockQuote>();
@@ -154,7 +152,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
 
   // Close dropdowns on outside click or Escape
   useEffect(() => {
-    if (!showSuggest && !showSourcePanel) return;
+    if (!showSuggest) return;
     const onPointerDown = (e: MouseEvent) => {
       if (
         showSuggest &&
@@ -163,18 +161,12 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
       ) {
         setShowSuggest(false);
       }
-      if (
-        showSourcePanel &&
-        sourceWrapRef.current &&
-        !sourceWrapRef.current.contains(e.target as Node)
-      ) {
-        setShowSourcePanel(false);
-      }
+
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setShowSuggest(false);
-        setShowSourcePanel(false);
+
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -183,7 +175,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
       document.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [showSuggest, showSourcePanel]);
+  }, [showSuggest]);
 
   // Debounced A-share search (discard stale responses so late slow queries never overwrite newer ones)
   useEffect(() => {
@@ -258,20 +250,6 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
       onToast(`刷新失败：${errorMessage(err, "网络异常")}`);
     } finally {
       setRefreshing(false);
-    }
-  };
-
-  const handleProbeSources = async () => {
-    if (probing) return;
-    setProbing(true);
-    try {
-      await api.testMarketSources();
-      await reloadSnapshot();
-      onToast("已完成三源连通性测速");
-    } catch {
-      onToast("数据源测速失败");
-    } finally {
-      setProbing(false);
     }
   };
 
@@ -440,10 +418,10 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
 
   const activeSourceLabel = snapshot?.active_source
     ? SOURCE_LABELS[snapshot.active_source] || snapshot.active_source
-    : SOURCE_LABELS[cfg.source_mode] || "待刷新";
+    : "待刷新";
 
   return (
-    <div className="flex h-full flex-col gap-3.5 text-sm">
+    <div className="flex h-full min-h-[420px] min-w-0 flex-col gap-3.5 text-sm">
       {/* Top Compact Control Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         {/* A-share Search & Quick Add */}
@@ -545,130 +523,17 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
           )}
         </div>
 
-        {/* Right Controls: Source Popover, Interval, Trading Hours, Color Mode, Manual Refresh */}
+        {/* Right Controls: Automatic source status, Interval, Trading Hours, Color Mode, Manual Refresh */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          {/* Multi-source health pill & switcher */}
-          <div ref={sourceWrapRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setShowSourcePanel((v) => !v)}
-              className="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 transition hover:bg-black/5 cursor-pointer"
-              style={{
-                borderColor: showSourcePanel ? "var(--bq-accent)" : "var(--bq-border)",
-                background: "var(--bq-surface)",
-              }}
-              title="查看多源状态、切换数据源或测速"
-            >
-              <span
-                className="inline-block h-1.5 w-1.5 rounded-full"
-                style={{
-                  background: snapshot?.last_error
-                    ? "var(--bq-danger)"
-                    : snapshot?.is_trading_time
-                      ? "#2f8564"
-                      : "var(--bq-text-muted)",
-                }}
-              />
-              <span>
-                {activeSourceLabel} · {formatTimeShort(snapshot?.last_refresh_at)}
-              </span>
-              {!snapshot?.is_trading_time && (
-                <span className="opacity-55">休市</span>
-              )}
-              <ChevronDown size={12} className="opacity-60" />
-            </button>
-
-            {showSourcePanel && (
-              <div
-                className="absolute top-10 right-0 z-40 w-80 rounded-xl border p-3 shadow-2xl"
-                style={{
-                  background: "var(--bq-bg)",
-                  borderColor: "var(--bq-border)",
-                }}
-              >
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-semibold">
-                    <Server size={13} />
-                    多源行情与故障转移
-                  </span>
-                  <button
-                    type="button"
-                    disabled={probing}
-                    onClick={() => void handleProbeSources()}
-                    className="flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] transition hover:bg-black/10 disabled:opacity-50 cursor-pointer"
-                    style={{ borderColor: "var(--bq-border)" }}
-                  >
-                    <RefreshCw size={11} className={probing ? "animate-spin" : ""} />
-                    {probing ? "测速中..." : "测试连通性"}
-                  </button>
-                </div>
-
-                <div className="mb-2.5 grid grid-cols-4 gap-1">
-                  {(["auto", "tencent", "sina", "eastmoney"] as MarketSourceMode[]).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => {
-                        void onUpdateMarketConfig({ source_mode: m });
-                      }}
-                      className="rounded-md border py-1 text-[11px] transition cursor-pointer"
-                      style={{
-                        borderColor:
-                          cfg.source_mode === m ? "var(--bq-accent)" : "var(--bq-border)",
-                        background:
-                          cfg.source_mode === m ? "var(--bq-accent-soft)" : "var(--bq-surface)",
-                        color:
-                          cfg.source_mode === m ? "var(--bq-accent)" : "var(--bq-text)",
-                      }}
-                    >
-                      {m === "auto" ? "自动" : SOURCE_LABELS[m].replace("源", "")}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="space-y-1.5 border-t pt-2" style={{ borderColor: "var(--bq-border)" }}>
-                  {sourceHealth.map((h) => (
-                    <div
-                      key={h.id}
-                      className="flex items-center justify-between rounded-md px-2 py-1 text-[11px]"
-                      style={{ background: "var(--bq-surface)" }}
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <span
-                          className="inline-block h-1.5 w-1.5 rounded-full"
-                          style={{
-                            background: h.last_checked_at
-                              ? h.ok
-                                ? "#2f8564"
-                                : "var(--bq-danger)"
-                              : "var(--bq-text-muted)",
-                          }}
-                        />
-                        <span>{h.label}</span>
-                      </span>
-                      <span className="font-mono opacity-75">
-                        {h.last_checked_at
-                          ? h.ok
-                            ? `${h.latency_ms ?? 0} ms`
-                            : "不可用"
-                          : "未检测"}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                {snapshot?.last_error && (
-                  <div
-                    className="mt-2 rounded-md border px-2 py-1 text-[11px]"
-                    style={{
-                      borderColor: "var(--bq-danger)",
-                      color: "var(--bq-danger)",
-                    }}
-                  >
-                    {snapshot.last_error}
-                  </div>
-                )}
-              </div>
-            )}
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5"
+            style={{borderColor:"var(--bq-border)", background:"var(--bq-surface)"}}
+            title={snapshot?.last_error || "自动查询腾讯、新浪、东财，缺失的股票由下一源补查"}>
+            <span className="h-1.5 w-1.5 rounded-full" style={{background:snapshot?.last_error
+              ? "var(--bq-danger)" : snapshot?.is_trading_time ? "#2f8564" : "var(--bq-text-muted)"}} />
+            <span>自动 · {activeSourceLabel}</span>
+            {snapshot?.last_refresh_at && <span>{formatTimeShort(snapshot.last_refresh_at)}</span>}
+            {snapshot?.last_error ? <span>{watchlist.length === quoteMap.size || !quoteMap.size ? "暂无报价" : "部分缺报"}</span> :
+              !snapshot?.is_trading_time && <span className="opacity-65">休市</span>}
           </div>
 
           {/* Refresh Interval */}
@@ -822,7 +687,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
             <div className="text-xs">在上方输入 6 位代码或股票名称（如 600519 / 贵州茅台）即可开始盯盘</div>
           </div>
         ) : (
-          <table className="w-full border-collapse text-left text-xs">
+          <table className="w-full min-w-[580px] border-collapse text-left text-xs">
             <thead>
               <tr
                 className="sticky top-0 z-10 border-b text-[11px] opacity-70"
@@ -835,7 +700,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                 <th className="px-3 py-2.5 text-right font-medium">最新价</th>
                 <th className="px-3 py-2.5 text-right font-medium">涨跌幅</th>
                 <th className="px-3 py-2.5 text-right font-medium">涨跌额</th>
-                <th className="hidden px-3 py-2.5 text-right font-medium md:table-cell">日内区间</th>
+                <th className="hidden px-3 py-2.5 text-right font-medium lg:table-cell">日内区间</th>
                 <th className="px-3 py-2.5 font-medium">价格提醒</th>
                 <th className="px-3.5 py-2.5 text-right font-medium">操作</th>
               </tr>
@@ -872,7 +737,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                           <span className="text-[13px] font-medium">{q?.name || item.name}</span>
                         </div>
                         <div className="mt-0.5 font-mono text-[11px] opacity-55">
-                          {item.symbol.toUpperCase()}
+                          {item.symbol.toUpperCase()} · {q ? SOURCE_LABELS[q.source] || q.source : "暂无报价"}
                         </div>
                       </td>
 
@@ -899,7 +764,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                           : "--"}
                       </td>
 
-                      <td className="hidden px-3 py-2.5 text-right font-mono text-[11px] tabular-nums opacity-70 md:table-cell">
+                      <td className="hidden px-3 py-2.5 text-right font-mono text-[11px] tabular-nums opacity-70 lg:table-cell">
                         {q ? `${q.low.toFixed(2)} – ${q.high.toFixed(2)}` : "--"}
                       </td>
 

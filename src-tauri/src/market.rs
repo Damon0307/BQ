@@ -246,7 +246,8 @@ pub fn parse_tencent_quotes(body: &str, now_iso: &str) -> Vec<StockQuote> {
             change_pct,
             volume,
             turnover,
-            updated_at: now_iso.to_string(),
+            // Yesterday's close is useful in the parser, but is not a live quote.
+            updated_at: if raw_price > 0.0 {now_iso.to_string()} else {String::new()},
             source: "tencent".to_string(),
         });
     }
@@ -298,7 +299,8 @@ pub fn parse_sina_quotes(body: &str, now_iso: &str) -> Vec<StockQuote> {
             change_pct,
             volume: round2(volume),
             turnover: round2(turnover),
-            updated_at: now_iso.to_string(),
+            // Yesterday's close is useful in the parser, but is not a live quote.
+            updated_at: if raw_price > 0.0 {now_iso.to_string()} else {String::new()},
             source: "sina".to_string(),
         });
     }
@@ -377,7 +379,8 @@ pub fn parse_eastmoney_quotes(body: &str, requested: &[String], now_iso: &str) -
             change_pct,
             volume: round2(volume),
             turnover: round2(turnover),
-            updated_at: now_iso.to_string(),
+            // Yesterday's close is useful in the parser, but is not a live quote.
+            updated_at: if raw_price > 0.0 {now_iso.to_string()} else {String::new()},
             source: "eastmoney".to_string(),
         });
     }
@@ -489,25 +492,23 @@ fn record_source_health(
 pub async fn fetch_quotes_with_failover(
     client: &reqwest::Client,
     symbols: &[String],
-    source_mode: &str,
     runtime: &Arc<Mutex<MarketRuntimeState>>,
 ) -> Result<(Vec<StockQuote>, String), String> {
     if symbols.is_empty() {
         return Ok((Vec::new(), String::new()));
     }
-    let candidates: Vec<&str> = match source_mode {
-        "tencent" => vec!["tencent"],
-        "sina" => vec!["sina"],
-        "eastmoney" => vec!["eastmoney"],
-        _ => vec!["tencent", "sina", "eastmoney"],
-    };
-
+    let mut missing = symbols.to_vec();
+    let mut accepted = HashMap::new();
     let mut errors = Vec::new();
-    for src in candidates {
-        match fetch_source(client, src, symbols).await {
+    for src in ["tencent", "sina", "eastmoney"] {
+        if missing.is_empty() { break; }
+        match fetch_source(client, src, &missing).await {
             Ok((quotes, latency_ms)) => {
-                record_source_health(runtime, src, true, Some(latency_ms), None);
-                return Ok((quotes, src.to_string()));
+                let before = missing.len();
+                merge_quotes(&mut missing, &mut accepted, quotes);
+                let complete = missing.is_empty();
+                record_source_health(runtime, src, complete, Some(latency_ms),
+                    (!complete).then(||format!("缺少 {} / {} 只报价", missing.len(),before)));
             }
             Err(err) => {
                 record_source_health(runtime, src, false, None, Some(err.clone()));
@@ -515,7 +516,24 @@ pub async fn fetch_quotes_with_failover(
             }
         }
     }
-    Err(errors.join("；"))
+    let rows: Vec<_> = symbols.iter().filter_map(|s|accepted.remove(s)).collect();
+    let Some(first) = rows.first() else {
+        return Err(if errors.is_empty() { "暂未取得有效报价".into() } else { errors.join("；") });
+    };
+    let source = if rows.iter().all(|q|q.source == first.source) {first.source.clone()} else {"mixed".into()};
+    Ok((rows, source))
+}
+
+fn merge_quotes(missing: &mut Vec<String>, accepted: &mut HashMap<String,StockQuote>, quotes: Vec<StockQuote>) {
+    let wanted: std::collections::HashSet<_> = missing.iter().cloned().collect();
+    for q in quotes {
+        if wanted.contains(&q.symbol) && !q.name.trim().is_empty() && q.price.is_finite()
+            && q.price > 0.0 && q.prev_close > 0.0 && q.prev_close.is_finite()
+            && !q.updated_at.is_empty() && q.change_pct.is_finite() && q.change.is_finite() {
+            accepted.entry(q.symbol.clone()).or_insert(q);
+        }
+    }
+    missing.retain(|s|!accepted.contains_key(s));
 }
 
 pub async fn probe_all_sources(
@@ -791,17 +809,15 @@ pub async fn refresh_market_now(app: &AppHandle) -> Result<MarketSnapshot, Strin
     // Once queued inside the critical section, alert checks read the latest last_triggered_at so a
     // single price breach never triggers duplicate notifications or duplicate note entries.
     let _refresh_permit = state.market_refresh_lock.lock().await;
-    let (symbols, source_mode, client, runtime) = {
+    let (symbols, client, runtime) = {
         let guard = state.storage.lock().map_err(|e| e.to_string())?;
         let syms: Vec<String> = guard
             .list_watchlist()?
             .into_iter()
             .map(|w| w.symbol)
             .collect();
-        let cfg = guard.load_config().market;
         (
             syms,
-            cfg.source_mode,
             state.http_client.clone(),
             Arc::clone(&state.market_runtime),
         )
@@ -811,18 +827,20 @@ pub async fn refresh_market_now(app: &AppHandle) -> Result<MarketSnapshot, Strin
         return build_market_snapshot(app);
     }
 
-    match fetch_quotes_with_failover(&client, &symbols, &source_mode, &runtime).await {
+    match fetch_quotes_with_failover(&client, &symbols, &runtime).await {
         Ok((quotes, used_source)) => {
             let now_iso = Utc::now().to_rfc3339();
             let now_utc = Utc::now();
             {
                 if let Ok(mut rt) = runtime.lock() {
+                    rt.quotes.clear();
                     for q in &quotes {
                         rt.quotes.insert(q.symbol.clone(), q.clone());
                     }
                     rt.active_source = Some(used_source);
                     rt.last_refresh_at = Some(now_iso.clone());
-                    rt.last_error = None;
+                    rt.last_error = (quotes.len() < symbols.len()).then(||
+                        format!("{} 只股票暂无报价，已尝试全部行情源", symbols.len() - quotes.len()));
                 }
             }
 
@@ -920,6 +938,9 @@ pub async fn refresh_market_now(app: &AppHandle) -> Result<MarketSnapshot, Strin
         }
         Err(err) => {
             if let Ok(mut rt) = runtime.lock() {
+                rt.quotes.clear();
+                rt.active_source = None;
+                rt.last_refresh_at = None;
                 rt.last_error = Some(err.clone());
             }
             let snap = build_market_snapshot(app)?;
@@ -1025,6 +1046,24 @@ mod tests {
         // Saturday 10:00 BJT == 02:00 UTC
         let weekend = Utc.with_ymd_and_hms(2026, 12, 26, 2, 0, 0).unwrap();
         assert!(!is_a_share_trading_time_at(weekend));
+    }
+
+    #[test]
+    fn fallback_retries_only_unresolved_symbols() {
+        let mut missing = vec!["sh600519".to_string(),"sz000002".to_string()];
+        let mut accepted = HashMap::new();
+        let row = |symbol:&str,price:f64,source:&str| StockQuote {
+            symbol:symbol.into(),name:"测试".into(),price,prev_close:9.,open:10.,high:10.,low:9.,
+            change:1.,change_pct:11.,volume:100.,turnover:30.,updated_at:"now".into(),source:source.into()
+        };
+        merge_quotes(&mut missing,&mut accepted,vec![row("sh600519",10.,"tencent"),
+            row("sz000002",0.,"tencent"),row("sz000001",1.,"tencent")]);
+        assert_eq!(missing,vec!["sz000002"]);
+        merge_quotes(&mut missing,&mut accepted,vec![row("sz000002",11.,"sina"),row("sh600519",8.,"sina")]);
+        assert!(missing.is_empty());
+        assert_eq!(accepted.len(),2);
+        assert_eq!(accepted["sh600519"].price,10.);
+        assert_eq!(accepted["sz000002"].source,"sina");
     }
 
     #[test]

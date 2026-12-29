@@ -91,3 +91,11 @@ textarea,
   user-select: none;
   -webkit-user-select: none;
 }
+
+.bq-text-block {
+  field-sizing: content;
+  overflow-wrap: anywhere;
+}
+@supports (field-sizing: content) {
+  .bq-text-block { overflow: hidden; }
+}
