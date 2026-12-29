@@ -1,3 +1,4 @@
+import {Landscape,useView} from "./Seasons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchiveRestore,
@@ -83,6 +84,9 @@ interface HubWindowProps {
 }
 
 const SKIN_BADGE: Record<SkinId, { label: string; dot: string }> = {
+  jiangnan:{label:"江南听雨",dot:"#497a83"},
+  bamboo:{label:"竹影书斋",dot:"#617342"},
+  changan:{label:"长安夜色",dot:"#b88645"},
   "classic-paper": { label: "青瓦炊烟", dot: "#1f766a" },
   "tibet-snow": { label: "雪域圣山", dot: "#14729e" },
   "minimal-light": { label: "极简雾白", dot: "#2563eb" },
@@ -280,15 +284,14 @@ export const HubWindow: React.FC<HubWindowProps> = ({
       id: draft.note_id,
       title: draft.title,
       content: draft.content,
-    });
-    await api.clearRecoveryDraft(draft.note_id);
+    }, draft);
     setInspectingDraft(null);
     await refreshAll();
     showToast("已恢复未提交草稿到原便签");
   };
 
   const handleSaveRecoveryDraftAsCopy = async (draft: RecoveryDraft) => {
-    const copy = await api.saveRecoveryDraftAsCopy(draft.note_id, true);
+    const copy = await api.saveRecoveryDraftAsCopy(draft.note_id, true, draft);
     setInspectingDraft(null);
     await refreshAll();
     if (!isTauriRuntime() && onOpenNoteInPreview) {
@@ -298,7 +301,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   };
 
   const handleDiscardRecoveryDraft = async (draft: RecoveryDraft) => {
-    await api.clearRecoveryDraft(draft.note_id);
+    await api.clearRecoveryDraft(draft.note_id, draft);
     setInspectingDraft(null);
     await refreshAll();
     showToast("已放弃该未提交草稿");
@@ -413,6 +416,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     return true;
   });
 
+  const view=useView(config?.appearance);
   const activeSkin: SkinId = config?.default_skin ?? "classic-paper";
   const isTibetSnow = activeSkin === "tibet-snow";
   const isCeladon = activeSkin === "classic-paper";
@@ -618,11 +622,14 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   return (
     <div
       className="bq-skin bq-hub flex h-full w-full flex-col"
+      data-phase={view.phase} data-season={view.season}
+      data-density={config?.appearance?.density}
       data-skin={activeSkin}
       data-paper={config?.default_paper_color ?? "celadon"}
       data-ink-variant={config?.default_ink_variant ?? "glacier"}
       data-ink-font={config?.ink_font_style ?? "sans"}
     >
+      {((isTibetSnow&&config?.default_ink_watermark!=="none")||(isCeladon&&config?.default_celadon_watermark!=="none")||["jiangnan","bamboo","changan"].includes(activeSkin))&&<Landscape skin={activeSkin} {...view}/>}
       {isTibetSnow && (
         <TibetSnowDecorations
           watermark={config?.default_ink_watermark ?? "peaks"}
@@ -649,7 +656,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.12" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v0.3.15" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -675,7 +682,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v0.3.12 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v0.3.15 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -1104,14 +1111,14 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 text-[13px]">
+                <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
                   {(
                     [
                       ["all", "全部"],
                       ["classic-paper", "青烟"],
                       ["tibet-snow", "雪山"],
                       ["minimal-light", "雾白"],
-                      ["midnight-dark", "暗夜"],
+                      ["midnight-dark", "暗夜"],["jiangnan","江南"],["bamboo","竹影"],["changan","长安"],
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -1381,7 +1388,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           {tab === "market" && (
             <MarketWatchView
               snapshot={marketSnapshot}
-              isDarkTheme={activeSkin === "midnight-dark"}
+              isDarkTheme={activeSkin === "midnight-dark"||activeSkin==="changan"||view.phase==="夜晚"}
               onSnapshotChange={setMarketSnapshot}
               onUpdateMarketConfig={handleUpdateMarketConfig}
               onCreatedNote={(note) => {
@@ -1505,6 +1512,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   onChange={(patch) => {
                     void handleUpdateConfig((prev) => ({
                       default_skin: patch.skin ?? prev.default_skin,
+                      ...(patch.ink_variant?{appearance:{...prev.appearance,day:"off"}}:{}),
                       default_paper_color:
                         patch.paper_color ?? prev.default_paper_color,
                       default_celadon_watermark:
@@ -1517,6 +1525,32 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                   }}
                 />
 
+                <section className="space-y-2">
+                  <h4 className="font-semibold">四季与时辰</h4>
+                  <label className="flex items-center justify-between">季节
+                    <select aria-label="季节" value={config.appearance?.season??""} style={{background:"var(--bq-bg)",padding:"5px 10px",borderRadius:8}}
+                     onChange={e=>{const season=e.target.value;void handleUpdateConfig(prev=>({appearance:{...prev.appearance,season}}))}}>
+                     <option value="">固定原景</option>
+                     {["自动","春","夏","秋","冬"].map(s=><option key={s}>{s}</option>)}
+                    </select>
+                  </label>
+                  {["day","terms"].map(k=><label key={k} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={config.appearance?.[k]==="on"} onChange={e=>{
+                      const value=e.target.checked?"on":"off";
+                      void handleUpdateConfig(prev=>({appearance:{...prev.appearance,[k]:value}}))
+                    }}/>{k==="day"?"跟随本地昼夜":"节气点缀"}
+                    <span className="opacity-70">{k==="day"&&view.phase?view.branch+" · "+view.phase:k==="terms"?view.term:""}</span>
+                  </label>)}
+                  <p className="text-xs opacity-70">适用于风景主题。雾白、暗夜和素色便签保留原样。关闭昼夜即可固定天色。</p>
+                  <h4 className="font-semibold">风景浓度</h4>
+                  <div className="flex gap-2">
+                    {["淡雅","标准","浓郁"].map(level=><button key={level} aria-pressed={(config.appearance?.density??"标准")===level}
+                     className="rounded-lg border py-1 flex-1" style={{background:(config.appearance?.density??"标准")===level?"var(--bq-accent-soft)":"transparent",borderColor:"var(--bq-border)"}}
+                     onClick={()=>void handleUpdateConfig(prev=>({appearance:{...prev.appearance,density:level}}))}>{level}</button>)}
+                  </div>
+                  <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={config.appearance?.snap!=="off"}
+                   onChange={e=>{const snap=e.target.checked?"on":"off";void handleUpdateConfig(prev=>({appearance:{...prev.appearance,snap}}))}}/>便签磁吸对齐（按住 Alt 开始拖动可跳过）</label>
+                </section>
                 {/* Global Typography & Readability Controls */}
                 <div
                   className="space-y-3 border-t pt-3.5 text-sm"

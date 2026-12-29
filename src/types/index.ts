@@ -2,6 +2,7 @@ export type SkinId =
   | "classic-paper"
   | "minimal-light"
   | "midnight-dark"
+  | "jiangnan" | "bamboo" | "changan"
   | "tibet-snow";
 
 export type PaperColor = "celadon" | "yellow" | "mint" | "sakura" | "sky" | "ivory";
@@ -123,6 +124,7 @@ export interface CustomFontInfo {
 }
 
 export interface AppConfig {
+  appearance?: Record<string,string>;
   default_skin: SkinId;
   default_paper_color: string;
   default_celadon_watermark: string;

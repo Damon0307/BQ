@@ -547,9 +547,9 @@ export const api = {
     return note;
   },
 
-  async updateNote(payload: NoteUpdatePayload): Promise<Note> {
+  async updateNote(payload: NoteUpdatePayload, expected?: RecoveryDraft): Promise<Note> {
     if (isTauriRuntime()) {
-      return invoke<Note>("update_note", { payload });
+      return invoke<Note>("update_note", { payload, expected });
     }
     const st = loadMock();
     const idx = st.notes.findIndex((n) => n.id === payload.id);
@@ -1461,16 +1461,16 @@ export const api = {
     return true;
   },
 
-  async clearRecoveryDraft(noteId: string): Promise<void> {
+  async clearRecoveryDraft(noteId: string, expected: RecoveryDraft): Promise<void> {
     if (isTauriRuntime()) {
-      return invoke("clear_recovery_draft", { noteId });
+      return invoke("clear_recovery_draft", { noteId, expected });
     }
     clearMockDraft(noteId);
   },
 
-  async saveRecoveryDraftAsCopy(noteId: string, openWindow = true): Promise<Note> {
+  async saveRecoveryDraftAsCopy(noteId: string, openWindow: boolean, expected: RecoveryDraft): Promise<Note> {
     if (isTauriRuntime()) {
-      return invoke<Note>("save_recovery_draft_as_copy", { noteId, openWindow });
+      return invoke<Note>("save_recovery_draft_as_copy", { noteId, openWindow, expected });
     }
     const draft = await this.getRecoveryDraft(noteId);
     if (!draft) throw new Error("未找到可另存的未提交草稿");

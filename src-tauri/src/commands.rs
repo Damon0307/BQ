@@ -83,7 +83,7 @@ pub async fn create_note(
 }
 
 #[tauri::command]
-pub async fn update_note(app: AppHandle, payload: NoteUpdatePayload) -> Result<Note, String> {
+pub async fn update_note(app: AppHandle, payload: NoteUpdatePayload, expected: Option<RecoveryDraft>) -> Result<Note, String> {
     run_blocking(move || {
         let pinned_changed = payload.pinned;
         let click_through_changed = payload.click_through;
@@ -93,6 +93,7 @@ pub async fn update_note(app: AppHandle, payload: NoteUpdatePayload) -> Result<N
         let updated = {
             let state = app.state::<AppState>();
             let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
+            if let Some(draft) = expected { guard.check_recovery(&note_id, &draft, true)?; }
             guard.update_note(payload)?
         };
 
@@ -1104,10 +1105,11 @@ pub async fn save_recovery_draft(
 }
 
 #[tauri::command]
-pub async fn clear_recovery_draft(app: AppHandle, note_id: String) -> Result<(), String> {
+pub async fn clear_recovery_draft(app: AppHandle, note_id: String, expected: RecoveryDraft) -> Result<(), String> {
     run_blocking(move || {
         let state = app.state::<AppState>();
         let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        guard.check_recovery(&note_id, &expected, false)?;
         guard.clear_recovery_draft(&note_id)
     })
     .await
@@ -1115,6 +1117,7 @@ pub async fn clear_recovery_draft(app: AppHandle, note_id: String) -> Result<(),
 
 #[tauri::command]
 pub async fn save_recovery_draft_as_copy(
+    expected: RecoveryDraft,
     app: AppHandle,
     note_id: String,
     open_window: Option<bool>,
@@ -1123,6 +1126,7 @@ pub async fn save_recovery_draft_as_copy(
         let copy = {
             let state = app.state::<AppState>();
             let mut guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.check_recovery(&note_id, &expected, false)?;
             guard.save_recovery_draft_as_copy(&note_id)?
         };
         if open_window.unwrap_or(true) {
@@ -1157,6 +1161,40 @@ mod tests {
                 );
             }
         }
-        assert_eq!(count, 71, "Expected 71 Tauri commands, found {count}");
+        assert_eq!(count, 73, "Expected 73 Tauri commands, found {count}");
     }
+}
+
+#[tauri::command]
+pub async fn export_original_image(app:AppHandle,asset_ref:String)->Result<String,String>{
+    run_blocking(move||{
+        let (path,dir)={
+            let state=app.state::<AppState>();
+            let guard=state.storage.lock().map_err(|e|e.to_string())?;
+            (guard.resolve_asset_abs_path(&asset_ref)?,guard.paths.exports_dir.clone())
+        };
+        let ext=path.extension().and_then(|v|v.to_str()).unwrap_or("");
+        if !matches!(ext,"png"|"jpg"|"jpeg"|"gif"|"webp"|"bmp") {return Err("不支持的图片类型".into());}
+        let output=dir.join(format!("BQ-{}.{}",uuid::Uuid::new_v4(),ext));
+        let mut temp=tempfile::NamedTempFile::new_in(&dir).map_err(|e|e.to_string())?;
+        let mut source=std::fs::File::open(path).map_err(|e|e.to_string())?;
+        std::io::copy(&mut source,&mut temp).map_err(|e|e.to_string())?;
+        temp.as_file().sync_all().map_err(|e|e.to_string())?;
+        temp.persist_noclobber(&output).map_err(|e|e.to_string())?;
+        Ok(output.to_string_lossy().into_owned())
+    }).await
+}
+
+#[tauri::command]
+pub async fn snap_neighbors(app:AppHandle,window:tauri::WebviewWindow)->Result<Vec<[i32;4]>,String>{
+    run_blocking(move||{
+        let mut rects=Vec::new();
+        for (name,w) in app.webview_windows(){
+            if name==window.label() || !name.starts_with("note-") || !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(true){continue}
+            if let (Ok(p),Ok(s))=(w.outer_position(),w.outer_size()){
+                rects.push([p.x,p.y,s.width as i32,s.height as i32]);
+            }
+        }
+        Ok(rects)
+    }).await
 }

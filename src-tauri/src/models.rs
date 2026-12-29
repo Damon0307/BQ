@@ -6,6 +6,7 @@ pub enum SkinId {
     ClassicPaper,
     MinimalLight,
     MidnightDark,
+    Jiangnan, Bamboo, Changan,
     #[serde(alias = "warm-tea", alias = "ink-wash")]
     TibetSnow,
 }
@@ -21,6 +22,7 @@ impl SkinId {
         match self {
             Self::ClassicPaper => "classic-paper",
             Self::MinimalLight => "minimal-light",
+            Self::Jiangnan => "jiangnan", Self::Bamboo => "bamboo", Self::Changan => "changan",
             Self::MidnightDark => "midnight-dark",
             Self::TibetSnow => "tibet-snow",
         }
@@ -30,6 +32,7 @@ impl SkinId {
         match s {
             "classic-paper" => Self::ClassicPaper,
             "minimal-light" => Self::MinimalLight,
+            "jiangnan" => Self::Jiangnan, "bamboo" => Self::Bamboo, "changan" => Self::Changan,
             "midnight-dark" => Self::MidnightDark,
             "tibet-snow" | "warm-tea" | "ink-wash" => Self::TibetSnow,
             _ => Self::ClassicPaper,
@@ -220,6 +223,8 @@ impl Default for ShortcutConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default)]
+    pub appearance: std::collections::BTreeMap<String,String>,
     pub default_skin: SkinId,
     pub default_paper_color: String,
     #[serde(default = "default_celadon_watermark")]
@@ -268,6 +273,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            appearance: Default::default(),
             default_skin: SkinId::ClassicPaper,
             default_paper_color: "celadon".into(),
             default_celadon_watermark: default_celadon_watermark(),

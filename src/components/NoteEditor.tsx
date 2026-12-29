@@ -1,3 +1,4 @@
+import {officePaste,readCells} from "../lib/office";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bold,
@@ -477,7 +478,23 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     });
   };
 
+  const plainUntil=useRef(0);
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>, i: number) => {
+    const plain=e.clipboardData.getData("text/plain");
+    const html=e.clipboardData.getData("text/html");
+    const literal=performance.now()<plainUntil.current;
+    plainUntil.current=0;
+    const smart=literal?plain:officePaste(html,plain);
+    if(smart){
+      e.preventDefault();
+      const el=e.currentTarget, start=el.selectionStart, end=el.selectionEnd, cursor=start+smart.length;
+      editBlock(i,el.value.slice(0,start)+smart+el.value.slice(end),"text-insert",
+        {mode:"edit",target:"body",blockIndex:i,selectionStart:start,selectionEnd:end},
+        {mode:"edit",target:"body",blockIndex:i,selectionStart:cursor,selectionEnd:cursor});
+      requestAnimationFrame(()=>{if(el.isConnected&&document.activeElement===el)el.setSelectionRange(cursor,cursor)});
+      return;
+    }
+    if(literal)return;
     const file = Array.from(e.clipboardData.items)
       .find((item) => item.type.startsWith("image/"))
       ?.getAsFile();
@@ -531,6 +548,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, i: number) => {
+    plainUntil.current=e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==="v"?performance.now()+800:0;
     syncCaretFromElement(i, e.currentTarget);
     if (wikiSuggest && e.key === "Escape") {
       e.preventDefault();
@@ -800,7 +818,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 onPaste={(e) => handlePaste(e, i)}
                 onKeyDown={(e) => handleKeyDown(e, i)}
                 placeholder={
-                  blocks.length === 1 ? "写点什么… 支持 Markdown、待办和 Ctrl+V 贴图" : ""
+                  blocks.length === 1 ? "可粘贴图片、Excel 表格，Ctrl+Shift+V 粘贴纯文本" : ""
                 }
                 className="bq-text-block block w-full resize-none bg-transparent leading-[1.82] tracking-[0.015em] outline-none placeholder:opacity-45"
                 style={{
@@ -895,7 +913,20 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   let inCode = false;
   let codeBuffer: string[] = [];
 
+  const sourceLines=content.split(/\r?\n/);
+  const tableLine=(v:string)=>/^\| .* \|$/.test(v??"");
+  let skipUntil=0;
   parsed.forEach((line, idx) => {
+    if(idx<skipUntil)return;
+    if(!inCode&&tableLine(sourceLines[idx])&&/^\|(?: --- \|)+$/.test(sourceLines[idx+1]??"")){
+      let end=idx+2;
+      while(tableLine(sourceLines[end]))end++;
+      const rows=[sourceLines[idx],...sourceLines.slice(idx+2,end)].map(readCells);
+      renderedBlocks.push(<div key={"grid"+idx} className="bq-grid-scroll">
+       <table><tbody>{rows.map((r,y)=><tr key={y}>{r.map((v,x)=><td key={x}>{v}</td>)}</tr>)}</tbody></table></div>);
+      skipUntil=end;
+      return;
+    }
     if (line.kind === "code-fence") {
       if (!inCode) {
         inCode = true;

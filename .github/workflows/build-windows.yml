@@ -40,7 +40,6 @@ jobs:
           npm run build
 
       - name: Smoke test compiled UI in Edge
-        if: github.event_name == 'pull_request'
         shell: pwsh
         run: |
           python -m pip install --quiet playwright==1.55.0
@@ -86,16 +85,27 @@ jobs:
           path: BQ-portable-win64.zip
           retention-days: 30
 
+      - name: Identify release by version
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          "BQ_VERSION=$version" >> $env:GITHUB_ENV
+
       - name: Publish latest portable release on main/master or tag
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'portable-latest' }}
+          target_commitish: ${{ github.sha }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', env.BQ_VERSION) }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && format('BQ {0} 便携版', github.ref_name) || 'BQ Windows 便携版 (最新构建)' }}
           body: |
             Windows 绿色便携包（解压后直接双击 `BQ.exe` 运行，全部数据存放在同级 `./data/` 目录，老版本直接覆盖 `BQ.exe` 无损升级）。
 
             - 提交记录：`${{ github.sha }}`
+            - **v0.3.15** 四季、昼夜、节气和江南听雨、竹影书斋、长安夜色。
+            - **v0.3.14** 图片查看、表格粘贴、磁吸对齐和浓度控制。
+            - **v0.3.13** 草稿恢复冲突检查、失败重试。
             - **v0.3.12 第一批（高收益低风险稳定性升级）**：
               - **保存反馈与失败重试**：便签右下角仅在状态变化时轻提示「保存中 / 已保存」；遇目录只读或锁定时，窗口保留当前输入内容并持续提示失败，直到点击重试成功才消隐
               - **异常退出恢复（不覆盖原文件）**：非加密便签编辑期间向 `./data/drafts/` 写入隔离恢复点；重启后仅在确实存在未提交草稿时提示对比差异，支持一键恢复到当前便签或「另存为副本」；**加密便签全程禁止落盘明文草稿**，上锁时立即清理已有草稿
@@ -109,12 +119,12 @@ jobs:
               - **智能省流量刷新**：支持 `5s / 10s / 30s / 60s / 仅手动` 与「仅交易时段自动刷新」；隐藏到托盘且无启用提醒时零网络请求
               - **默认柔和红涨绿跌**：低饱和护眼配色，可一键切换「素色隐身」与「绿涨红跌」
               - **自定义价格提醒**：支持现价 `≥ / ≤` 目标价及日内涨跌幅提醒，支持「仅一次 / 每日一次 / 冷却重复」防刷屏、自定义备注、Windows 原生通知、未读角标与可选自动记入当日复盘便签；自选与提醒随 `./data/bq.db` 与便携 `.zip` 备份同步保存
-              - 延续 v0.3.6 异步线程架构（全部 65 个 Tauri 命令均为 `pub async fn`，静态测试护航不回退）
+              - 延续 v0.3.6 异步线程架构（所有 Tauri 命令均为 `pub async fn`，静态测试护航不回退）
             - **v0.3.6 根治 Windows 弹出透明白窗与整窗卡死**：
               - **根因已彻底修复（非 Rust/Tauri 架构缺陷）**：此前所有 Tauri 命令以及托盘/全局热键回调都在 Win32 主线程同步调用 `WebviewWindowBuilder::build()`，触发 Windows WebView2 `CreateCoreWebView2Controller` COM 重入死锁，导致弹出空白/透明窗口后整窗失去响应。现已将全部 52 个 `#[tauri::command]` 改为 `pub async fn` + `spawn_blocking`，并将托盘点击、托盘菜单、全局热键与启动恢复置顶窗口全部移出主线程，附带静态回归测试防止回退
               - **合并令人困惑的 `+ 青烟 / + 雪山` 按钮**：管理中心顶栏统一改为 **`+ 新建便签`**（默认使用设置页所选皮肤新建；模板下拉仍保留快捷主题模板），并增加防连点锁
               - **全按钮稳定性与容错加固**：补全剪贴板/提醒/回收站/历史版本/截图贴图/行内计算器与图片加载的错误兜底提示；截图覆盖层增加右上角 `取消 (Esc)` 按钮与高 DPI 逻辑像素换算；字号/透明度/印章输入加入防抖避免高频写盘；配置保存仅在对应项变化时重刷自启动或全局热键；老板键与平铺布局边界修正；修正浮层 `top-[44px]` 像素对齐，避免界面缩放后遮挡关闭按钮
-            - 内置 4 套清爽无卡顿皮肤：**青瓦炊烟**（默认 · 5 色 + 4 款田园意象）、**雪域圣山**（3 款高原天色 + 4 款西藏雪山景致）、极简雾白、暗夜护眼
+            - 内置 7 套清爽无卡顿皮肤：**青瓦炊烟**（默认 · 5 色 + 4 款田园意象）、**雪域圣山**（3 款高原天色 + 4 款西藏雪山景致）、极简雾白、暗夜护眼
             - 完整效率功能：日历时间轴视图、16px 舒适大字与全局界面缩放、窗口坐标多屏防跑偏记忆、桌面一键靠右/网格平铺、桌面分组/工作区切换、全局快速捕获条 (`Alt+Shift+Space`)、高清皮肤卡片长图导出 (`./data/exports/`)、行内计算器与折叠态待办摘要、加密便签闲置自动重锁、`[[便签双链]]` 自动补全与互跳。
           files: |
             BQ-portable-win64.zip
