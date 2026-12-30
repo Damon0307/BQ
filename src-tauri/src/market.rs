@@ -175,11 +175,35 @@ fn parse_f64_or_zero(s: &str) -> f64 {
     t.parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0)
 }
 
+fn parse_opt_positive_f64(s: &str) -> Option<f64> {
+    let t = s.trim();
+    if t.is_empty() || t == "-" || t == "--" {
+        return None;
+    }
+    t.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(round2)
+}
+
 fn json_f64(v: &Value) -> f64 {
     match v {
         Value::Number(n) => n.as_f64().unwrap_or(0.0),
         Value::String(s) => parse_f64_or_zero(s),
         _ => 0.0,
+    }
+}
+
+fn json_opt_positive_f64(v: Option<&Value>) -> Option<f64> {
+    let raw = match v? {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) => return parse_opt_positive_f64(s),
+        _ => return None,
+    };
+    if raw.is_finite() && raw > 0.0 {
+        Some(round2(raw))
+    } else {
+        None
     }
 }
 
@@ -228,6 +252,8 @@ pub fn parse_tencent_quotes(body: &str, now_iso: &str) -> Vec<StockQuote> {
         let low = parse_f64_or_zero(fields[34]);
         let volume = parse_f64_or_zero(fields[36]); // 手 (lots)
         let turnover = parse_f64_or_zero(fields[37]); // 万元
+        let turnover_rate = fields.get(38).and_then(|s| parse_opt_positive_f64(s));
+        let volume_ratio = fields.get(49).and_then(|s| parse_opt_positive_f64(s));
 
         let (price, change, change_pct) =
             apply_zero_price_guard(raw_price, prev_close, raw_change, raw_change_pct);
@@ -246,6 +272,8 @@ pub fn parse_tencent_quotes(body: &str, now_iso: &str) -> Vec<StockQuote> {
             change_pct,
             volume,
             turnover,
+            turnover_rate,
+            volume_ratio,
             // Yesterday's close is useful in the parser, but is not a live quote.
             updated_at: if raw_price > 0.0 {now_iso.to_string()} else {String::new()},
             source: "tencent".to_string(),
@@ -299,6 +327,8 @@ pub fn parse_sina_quotes(body: &str, now_iso: &str) -> Vec<StockQuote> {
             change_pct,
             volume: round2(volume),
             turnover: round2(turnover),
+            turnover_rate: None,
+            volume_ratio: None,
             // Yesterday's close is useful in the parser, but is not a live quote.
             updated_at: if raw_price > 0.0 {now_iso.to_string()} else {String::new()},
             source: "sina".to_string(),
@@ -356,6 +386,8 @@ pub fn parse_eastmoney_quotes(body: &str, requested: &[String], now_iso: &str) -
         let raw_change = json_f64(item.get("f4").unwrap_or(&Value::Null));
         let volume = json_f64(item.get("f5").unwrap_or(&Value::Null)); // 手
         let turnover = json_f64(item.get("f6").unwrap_or(&Value::Null)) / 10_000.0; // yuan -> 万元
+        let turnover_rate = json_opt_positive_f64(item.get("f8"));
+        let volume_ratio = json_opt_positive_f64(item.get("f10"));
         let high = json_f64(item.get("f15").unwrap_or(&Value::Null));
         let low = json_f64(item.get("f16").unwrap_or(&Value::Null));
         let open = json_f64(item.get("f17").unwrap_or(&Value::Null));
@@ -379,6 +411,8 @@ pub fn parse_eastmoney_quotes(body: &str, requested: &[String], now_iso: &str) -
             change_pct,
             volume: round2(volume),
             turnover: round2(turnover),
+            turnover_rate,
+            volume_ratio,
             // Yesterday's close is useful in the parser, but is not a live quote.
             updated_at: if raw_price > 0.0 {now_iso.to_string()} else {String::new()},
             source: "eastmoney".to_string(),
@@ -438,7 +472,7 @@ async fn fetch_source(
                 return Err("无有效东方财富代码".into());
             }
             let url = format!(
-                "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f12,f13,f14,f2,f3,f4,f5,f6,f15,f16,f17,f18&secids={}",
+                "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f12,f13,f14,f2,f3,f4,f5,f6,f8,f10,f15,f16,f17,f18&secids={}",
                 secids.join(",")
             );
             let resp = client
@@ -1054,7 +1088,8 @@ mod tests {
         let mut accepted = HashMap::new();
         let row = |symbol:&str,price:f64,source:&str| StockQuote {
             symbol:symbol.into(),name:"测试".into(),price,prev_close:9.,open:10.,high:10.,low:9.,
-            change:1.,change_pct:11.,volume:100.,turnover:30.,updated_at:"now".into(),source:source.into()
+            change:1.,change_pct:11.,volume:100.,turnover:30.,turnover_rate:None,volume_ratio:None,
+            updated_at:"now".into(),source:source.into()
         };
         merge_quotes(&mut missing,&mut accepted,vec![row("sh600519",10.,"tencent"),
             row("sz000002",0.,"tencent"),row("sz000001",1.,"tencent")]);
@@ -1068,7 +1103,7 @@ mod tests {
 
     #[test]
     fn parse_tencent_and_zero_price_guard() {
-        let mut f = vec!["0"; 40];
+        let mut f = vec!["0"; 52];
         f[1] = "贵州茅台";
         f[2] = "600519";
         f[3] = "1528.50";
@@ -1080,6 +1115,8 @@ mod tests {
         f[34] = "1508.00";
         f[36] = "23456";
         f[37] = "356789";
+        f[38] = "1.85";
+        f[49] = "1.32";
         let line1 = format!("v_sh600519=\"{}\";", f.join("~"));
 
         // Suspended stock with 0.00 current price
@@ -1097,8 +1134,11 @@ mod tests {
         assert_eq!(parsed[0].name, "贵州茅台");
         assert!((parsed[0].price - 1528.50).abs() < 1e-6);
         assert!((parsed[0].change_pct - 1.23).abs() < 1e-6);
+        assert_eq!(parsed[0].turnover_rate, Some(1.85));
+        assert_eq!(parsed[0].volume_ratio, Some(1.32));
         assert_eq!(parsed[1].price, 12.34);
         assert_eq!(parsed[1].change_pct, 0.0);
+        assert_eq!(parsed[1].turnover_rate, None);
     }
 
     #[test]
@@ -1119,8 +1159,8 @@ mod tests {
         let body = r#"{
             "data": {
                 "diff": [
-                    {"f12":"000001","f13":1,"f14":"上证指数","f2":3380.12,"f3":0.45,"f4":15.10,"f5":120000,"f6":5000000000,"f15":3390.0,"f16":3360.0,"f17":3370.0,"f18":3365.02},
-                    {"f12":"000001","f13":0,"f14":"平安银行","f2":11.65,"f3":1.30,"f4":0.15,"f5":850000,"f6":990000000,"f15":11.70,"f16":11.48,"f17":11.52,"f18":11.50},
+                    {"f12":"000001","f13":1,"f14":"上证指数","f2":3380.12,"f3":0.45,"f4":15.10,"f5":120000,"f6":5000000000,"f8":"-","f10":"-","f15":3390.0,"f16":3360.0,"f17":3370.0,"f18":3365.02},
+                    {"f12":"000001","f13":0,"f14":"平安银行","f2":11.65,"f3":1.30,"f4":0.15,"f5":850000,"f6":990000000,"f8":2.45,"f10":1.68,"f15":11.70,"f16":11.48,"f17":11.52,"f18":11.50},
                     {"f12":"600519","f13":1,"f14":"贵州茅台","f2":"-","f3":"-","f4":"-","f5":"-","f6":"-","f15":"-","f16":"-","f17":"-","f18":1500.0}
                 ]
             }
@@ -1135,9 +1175,13 @@ mod tests {
         assert_eq!(parsed[0].symbol, "sh000001");
         assert_eq!(parsed[0].name, "上证指数");
         assert!((parsed[0].price - 3380.12).abs() < 1e-6);
+        assert_eq!(parsed[0].turnover_rate, None);
+        assert_eq!(parsed[0].volume_ratio, None);
         assert_eq!(parsed[1].symbol, "sz000001");
         assert_eq!(parsed[1].name, "平安银行");
         assert!((parsed[1].price - 11.65).abs() < 1e-6);
+        assert_eq!(parsed[1].turnover_rate, Some(2.45));
+        assert_eq!(parsed[1].volume_ratio, Some(1.68));
         assert_eq!(parsed[2].symbol, "sh600519");
         assert_eq!(parsed[2].price, 1500.0);
         assert_eq!(parsed[2].change_pct, 0.0);
@@ -1157,6 +1201,8 @@ mod tests {
             change_pct: 3.33,
             volume: 1000.0,
             turnover: 10000.0,
+            turnover_rate: None,
+            volume_ratio: None,
             updated_at: "2026-12-28T06:00:00Z".into(),
             source: "tencent".into(),
         };

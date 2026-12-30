@@ -115,8 +115,8 @@ jobs:
           **Windows x64 个人版**
 
           - 首次使用请下载 BQ-portable-win64.zip 并解压。已有用户请先备份、完全退出 BQ，保留 data 文件夹，只替换 BQ.exe。
-          - 支持桌面便签、图片粘贴、待办、日历、定时提醒、主题和盯盘笔记。
-          - 跨电脑导入支持合并和覆盖冲突项。新增备注写入检查、冲突副本提醒关联及预览过期保护。仅导入可信的 BQ 备份。
+          - v1.0.1「自命不凡」盯盘优化：全新双层顶栏与 6 列清爽排版（含涨跌数量概览与轻色调涨跌幅胶囊）；支持按默认 / 涨跌幅（降序·升序）/ 成交额（降序·升序）排序并持久化记忆；移除「日内区间」列，替换为更有价值的「成交额 + 换手率（指数与新浪源自动回退振幅）」，最新价副行显示今开；展开行内嵌完整行情明细条（今开 / 昨收 / 最高 / 最低 / 振幅 / 成交量 / 成交额 / 换手率 / 量比）与盯盘备注。
+          - 延续 v1.0.0 全部功能：桌面便签、图片粘贴、待办、日历、定时提醒、主题、草稿恢复与跨电脑备份导入。
           - 校验文件为 SHA256SUMS.txt。构建提交 $env:GITHUB_SHA
           "@ | Set-Content release-notes.md -Encoding utf8
           gh release create $tag BQ.exe BQ-portable-win64.zip SHA256SUMS.txt --target $env:GITHUB_SHA --title "BQ $tag Windows 便携版（正式版）" --notes-file release-notes.md --latest

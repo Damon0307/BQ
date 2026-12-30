@@ -337,6 +337,9 @@ fn default_market_refresh_secs() -> u64 {
 fn default_market_color_scheme() -> String {
     "soft-cn".into()
 }
+fn default_market_sort_mode() -> String {
+    "default".into()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MarketConfig {
@@ -351,6 +354,9 @@ pub struct MarketConfig {
     /// soft-cn | mono | soft-us
     #[serde(default = "default_market_color_scheme")]
     pub color_scheme: String,
+    /// default | change_pct_desc | change_pct_asc | turnover_desc | turnover_asc
+    #[serde(default = "default_market_sort_mode")]
+    pub sort_mode: String,
 }
 
 impl Default for MarketConfig {
@@ -360,6 +366,7 @@ impl Default for MarketConfig {
             refresh_interval_secs: default_market_refresh_secs(),
             trading_hours_only: true,
             color_scheme: default_market_color_scheme(),
+            sort_mode: default_market_sort_mode(),
         }
     }
 }
@@ -386,6 +393,10 @@ pub struct StockQuote {
     pub change_pct: f64,
     pub volume: f64,
     pub turnover: f64,
+    #[serde(default)]
+    pub turnover_rate: Option<f64>,
+    #[serde(default)]
+    pub volume_ratio: Option<f64>,
     pub updated_at: String,
     pub source: String,
 }

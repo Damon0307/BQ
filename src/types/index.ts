@@ -173,6 +173,12 @@ export interface RecoveryDraft {
 
 export type MarketSourceMode = "auto" | "tencent" | "sina" | "eastmoney";
 export type MarketColorScheme = "soft-cn" | "mono" | "soft-us";
+export type MarketSortMode =
+  | "default"
+  | "change_pct_desc"
+  | "change_pct_asc"
+  | "turnover_desc"
+  | "turnover_asc";
 export type PriceAlertCondition =
   | "price_gte"
   | "price_lte"
@@ -185,6 +191,7 @@ export interface MarketConfig {
   refresh_interval_secs: number;
   trading_hours_only: boolean;
   color_scheme: MarketColorScheme | string;
+  sort_mode?: MarketSortMode | string;
 }
 
 export interface WatchStock {
@@ -207,6 +214,8 @@ export interface StockQuote {
   change_pct: number;
   volume: number;
   turnover: number;
+  turnover_rate?: number | null;
+  volume_ratio?: number | null;
   updated_at: string;
   source: string;
 }

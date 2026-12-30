@@ -98,6 +98,7 @@ const DEFAULT_MARKET_CONFIG: MarketConfig = {
   refresh_interval_secs: 10,
   trading_hours_only: true,
   color_scheme: "soft-cn",
+  sort_mode: "default",
 };
 
 const MOCK_POPULAR_A_SHARES: StockSearchResult[] = [
@@ -140,6 +141,8 @@ function seedMockMarket(st: MockState) {
         change_pct: 0.51,
         volume: 3824100,
         turnover: 45218000,
+        turnover_rate: null,
+        volume_ratio: null,
         updated_at: now,
         source: "tencent",
       },
@@ -155,6 +158,8 @@ function seedMockMarket(st: MockState) {
         change_pct: 0.9,
         volume: 28420,
         turnover: 432600,
+        turnover_rate: 0.23,
+        volume_ratio: 1.18,
         updated_at: now,
         source: "tencent",
       },
@@ -170,6 +175,8 @@ function seedMockMarket(st: MockState) {
         change_pct: -1.55,
         volume: 215600,
         turnover: 571800,
+        turnover_rate: 0.96,
+        volume_ratio: 1.42,
         updated_at: now,
         source: "tencent",
       },
@@ -1261,6 +1268,9 @@ export const api = {
     const base = 18 + (parseInt(sym.slice(2), 10) % 120);
     const pct = Number((((parseInt(sym.slice(5), 10) % 7) - 3) * 0.62).toFixed(2));
     const price = Number((base * (1 + pct / 100)).toFixed(2));
+    const isIndex = sym === "sh000001" || sym === "sh000300" || sym.startsWith("sz399");
+    const turnoverRate = isIndex ? null : Number((0.45 + (parseInt(sym.slice(4), 10) % 25) * 0.11).toFixed(2));
+    const volumeRatio = isIndex ? null : Number((0.75 + (parseInt(sym.slice(5), 10) % 12) * 0.08).toFixed(2));
     st.quotes = [
       ...(st.quotes || []),
       {
@@ -1275,6 +1285,8 @@ export const api = {
         change_pct: pct,
         volume: 86420,
         turnover: 124500,
+        turnover_rate: turnoverRate,
+        volume_ratio: volumeRatio,
         updated_at: now,
         source: st.config.market?.source_mode === "auto" ? "tencent" : (st.config.market?.source_mode || "tencent"),
       },
