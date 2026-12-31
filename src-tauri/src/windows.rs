@@ -63,6 +63,7 @@ pub struct AppState {
     pub hub_geom_tx: Sender<HubGeometryUpdate>,
     pub last_hub_state: Arc<Mutex<Option<HubWindowState>>>,
     pub clipboard_cfg: Arc<ClipboardRuntimeConfig>,
+    pub keep_awake: Arc<crate::win32::KeepAwakeController>,
     pub http_client: reqwest::Client,
     pub market_runtime: Arc<Mutex<crate::market::MarketRuntimeState>>,
     /// Serializes concurrent quote refreshes (background monitor vs manual click vs add-stock)

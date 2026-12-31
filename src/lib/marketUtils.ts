@@ -1,4 +1,4 @@
-import { MarketSortMode, StockQuote, WatchStock } from "../types";
+import { MarketChartScaleMode, MarketSortMode, PriceAlert, StockQuote, WatchStock } from "../types";
 
 const VALID_SORT_MODES: ReadonlySet<MarketSortMode> = new Set([
   "default",
@@ -7,6 +7,51 @@ const VALID_SORT_MODES: ReadonlySet<MarketSortMode> = new Set([
   "turnover_desc",
   "turnover_asc",
 ]);
+
+const VALID_CHART_SCALE_MODES: ReadonlySet<MarketChartScaleMode> = new Set([
+  "auto",
+  "symmetric",
+  "limit",
+]);
+
+export function normalizeChartScaleMode(mode?: string | null): MarketChartScaleMode {
+  if (mode && VALID_CHART_SCALE_MODES.has(mode as MarketChartScaleMode)) {
+    return mode as MarketChartScaleMode;
+  }
+  return "auto";
+}
+
+export function partitionWatchlist(
+  watchlist: WatchStock[],
+  alerts: PriceAlert[]
+): {
+  visible: WatchStock[];
+  hidden: WatchStock[];
+  hiddenActive: WatchStock[];
+  hiddenCleanable: WatchStock[];
+} {
+  const enabledSymbols = new Set<string>();
+  for (const a of alerts) {
+    if (a.enabled) enabledSymbols.add(a.symbol);
+  }
+  const visible: WatchStock[] = [];
+  const hidden: WatchStock[] = [];
+  const hiddenActive: WatchStock[] = [];
+  const hiddenCleanable: WatchStock[] = [];
+  for (const item of watchlist) {
+    if (item.hidden) {
+      hidden.push(item);
+      if (enabledSymbols.has(item.symbol)) {
+        hiddenActive.push(item);
+      } else {
+        hiddenCleanable.push(item);
+      }
+    } else {
+      visible.push(item);
+    }
+  }
+  return { visible, hidden, hiddenActive, hiddenCleanable };
+}
 
 export function normalizeSortMode(mode?: string | null): MarketSortMode {
   if (mode && VALID_SORT_MODES.has(mode as MarketSortMode)) {

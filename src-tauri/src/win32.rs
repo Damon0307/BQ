@@ -194,3 +194,103 @@ pub fn capture_virtual_screen() -> Result<(Vec<u8>, ScreenCaptureResult), String
     };
     Ok((png_bytes, meta))
 }
+
+#[cfg(target_os = "windows")]
+fn apply_execution_state(enabled: bool) {
+    use windows::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+    };
+    unsafe {
+        if enabled {
+            let _ = SetThreadExecutionState(
+                ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED,
+            );
+        } else {
+            let _ = SetThreadExecutionState(ES_CONTINUOUS);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn apply_execution_state(_enabled: bool) {}
+
+/// Keeps Windows display and system awake on a dedicated OS thread so
+/// `SetThreadExecutionState` is always set and cleared with matching thread affinity.
+pub struct KeepAwakeController {
+    tx: std::sync::mpsc::Sender<bool>,
+    enabled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl KeepAwakeController {
+    pub fn new(initial: bool) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        let enabled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(initial));
+        let _ = std::thread::Builder::new()
+            .name("bq-keep-awake".into())
+            .spawn(move || {
+                let mut active = initial;
+                if active {
+                    apply_execution_state(true);
+                }
+                loop {
+                    if active {
+                        match rx.recv_timeout(std::time::Duration::from_secs(55)) {
+                            Ok(next) => {
+                                if next != active {
+                                    active = next;
+                                    apply_execution_state(active);
+                                }
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                apply_execution_state(true);
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                apply_execution_state(false);
+                                break;
+                            }
+                        }
+                    } else {
+                        match rx.recv() {
+                            Ok(next) => {
+                                if next != active {
+                                    active = next;
+                                    apply_execution_state(active);
+                                }
+                            }
+                            Err(_) => {
+                                apply_execution_state(false);
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+        Self { tx, enabled }
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.tx.send(enabled);
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KeepAwakeController;
+
+    #[test]
+    fn keep_awake_controller_toggles_state() {
+        let ctrl = KeepAwakeController::new(false);
+        assert!(!ctrl.is_enabled());
+        ctrl.set_enabled(true);
+        assert!(ctrl.is_enabled());
+        ctrl.set_enabled(false);
+        assert!(!ctrl.is_enabled());
+    }
+}
+

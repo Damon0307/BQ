@@ -1,5 +1,5 @@
 import { useMemos, memoText } from "./StockMemo";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -7,12 +7,16 @@ import {
   Bell,
   BellOff,
   CheckCheck,
+  Eye,
+  EyeOff,
   FilePlus2,
+  Monitor,
   Pin,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
+  Sun,
   Trash2,
   X,
 } from "lucide-react";
@@ -25,11 +29,14 @@ import {
   getMarketBadge,
   nextChangePctSortMode,
   nextTurnoverSortMode,
+  normalizeChartScaleMode,
   normalizeSortMode,
+  partitionWatchlist,
   sortWatchlist,
   summarizeMarketBreadth,
 } from "../lib/marketUtils";
 import {
+  MarketChartScaleMode,
   MarketColorScheme,
   MarketConfig,
   MarketSnapshot,
@@ -38,13 +45,17 @@ import {
   PriceAlert,
   PriceAlertCondition,
   PriceAlertRepeatMode,
+  StockIntraday,
   StockQuote,
   StockSearchResult,
 } from "../types";
+import { ExpandedIntradayChart, MiniIntradaySparkline } from "./IntradayChart";
 
 interface MarketWatchViewProps {
   snapshot: MarketSnapshot | null;
   isDarkTheme?: boolean;
+  preventSleep?: boolean;
+  onTogglePreventSleep?: (next: boolean) => Promise<void>;
   onSnapshotChange: (snap: MarketSnapshot) => void;
   onUpdateMarketConfig: (patch: Partial<MarketConfig>) => Promise<void>;
   onCreatedNote?: (note: Note) => void;
@@ -57,6 +68,7 @@ const SOURCE_LABELS: Record<string, string> = {
   tencent: "腾讯源",
   sina: "新浪源",
   eastmoney: "东财源",
+  session: "本地快照",
 };
 
 const COLOR_SCHEMES: { id: MarketColorScheme; label: string }[] = [
@@ -135,6 +147,8 @@ function buildQuoteTooltip(q?: StockQuote): string {
 export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   snapshot,
   isDarkTheme = false,
+  preventSleep = false,
+  onTogglePreventSleep,
   onSnapshotChange,
   onUpdateMarketConfig,
   onCreatedNote,
@@ -148,6 +162,13 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   const [adding, setAdding] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
+  const [showHiddenPanel, setShowHiddenPanel] = useState(false);
+  const [cleaningHidden, setCleaningHidden] = useState(false);
+  const [togglingSleep, setTogglingSleep] = useState(false);
+
+  // Intraday chart state
+  const [intradayMap, setIntradayMap] = useState<Record<string, StockIntraday>>({});
+  const [loadingIntraday, setLoadingIntraday] = useState<Record<string, boolean>>({});
 
   // Add-alert form state for the currently expanded stock
   const [alertCond, setAlertCond] = useState<PriceAlertCondition>("price_gte");
@@ -167,16 +188,31 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
     trading_hours_only: true,
     color_scheme: "soft-cn",
     sort_mode: "default",
+    chart_scale_mode: "auto",
   };
   const [sortMode, setSortMode] = useState<MarketSortMode>(() => normalizeSortMode(cfg.sort_mode));
+  const [chartScaleMode, setChartScaleMode] = useState<MarketChartScaleMode>(() =>
+    normalizeChartScaleMode(cfg.chart_scale_mode)
+  );
 
   useEffect(() => {
     setSortMode(normalizeSortMode(cfg.sort_mode));
   }, [cfg.sort_mode]);
 
+  useEffect(() => {
+    setChartScaleMode(normalizeChartScaleMode(cfg.chart_scale_mode));
+  }, [cfg.chart_scale_mode]);
+
   const watchlist = snapshot?.watchlist ?? [];
   const alerts = snapshot?.alerts ?? [];
   const alertLogs = snapshot?.alert_logs ?? [];
+
+  const {
+    visible: visibleWatchlist,
+    hidden: hiddenStocks,
+    hiddenActive,
+    hiddenCleanable,
+  } = useMemo(() => partitionWatchlist(watchlist, alerts), [watchlist, alerts]);
 
   const quoteMap = useMemo(() => {
     const map = new Map<string, StockQuote>();
@@ -187,13 +223,13 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   }, [snapshot?.quotes]);
 
   const sortedWatchlist = useMemo(
-    () => sortWatchlist(watchlist, quoteMap, sortMode),
-    [watchlist, quoteMap, sortMode]
+    () => sortWatchlist(visibleWatchlist, quoteMap, sortMode),
+    [visibleWatchlist, quoteMap, sortMode]
   );
 
   const breadth = useMemo(
-    () => summarizeMarketBreadth(watchlist, quoteMap),
-    [watchlist, quoteMap]
+    () => summarizeMarketBreadth(visibleWatchlist, quoteMap),
+    [visibleWatchlist, quoteMap]
   );
 
   const alertsBySymbol = useMemo(() => {
@@ -210,6 +246,52 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
     () => alertLogs.filter((l) => !l.read).length,
     [alertLogs]
   );
+
+  const visibleSymbolsKey = useMemo(
+    () => visibleWatchlist.map((w) => w.symbol).join(","),
+    [visibleWatchlist]
+  );
+
+  const fetchBatchIntraday = useCallback(async (symbols: string[]) => {
+    if (symbols.length === 0) return;
+    try {
+      const batch = await api.getMarketIntradayBatch(symbols);
+      if (batch && Object.keys(batch).length > 0) {
+        setIntradayMap((prev) => ({ ...prev, ...batch }));
+      }
+    } catch {
+      // Intraday chart is supplemental; ignore transient errors silently
+    }
+  }, []);
+
+  const fetchSingleIntraday = useCallback(async (symbol: string, force = false) => {
+    setLoadingIntraday((prev) => ({ ...prev, [symbol]: true }));
+    try {
+      const series = await api.getStockIntraday(symbol, force);
+      setIntradayMap((prev) => ({ ...prev, [symbol]: series }));
+    } catch {
+      // ignore transient error
+    } finally {
+      setLoadingIntraday((prev) => ({ ...prev, [symbol]: false }));
+    }
+  }, []);
+
+  // Load intraday sparklines lazily when visible watchlist changes and every 60s
+  useEffect(() => {
+    if (!visibleSymbolsKey) return;
+    const symbols = visibleSymbolsKey.split(",").filter(Boolean);
+    void fetchBatchIntraday(symbols);
+    const timer = window.setInterval(() => {
+      void fetchBatchIntraday(symbols);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [visibleSymbolsKey, fetchBatchIntraday]);
+
+  // Ensure expanded stock fetches fresh intraday series
+  useEffect(() => {
+    if (!selected) return;
+    void fetchSingleIntraday(selected, false);
+  }, [selected, fetchSingleIntraday]);
 
   // Close dropdowns on outside click or Escape
   useEffect(() => {
@@ -260,14 +342,14 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   useEffect(() => {
     if (
       snapshot &&
-      snapshot.watchlist.length > 0 &&
+      visibleWatchlist.length > 0 &&
       snapshot.quotes.length === 0 &&
       !initialFetchedRef.current
     ) {
       initialFetchedRef.current = true;
       void handleRefresh();
     }
-  }, [snapshot]);
+  }, [snapshot, visibleWatchlist.length]);
 
   // Gentle low-saturation colors honoring user choice (default: soft-cn)
   const getDeltaStyle = (delta: number): React.CSSProperties => {
@@ -317,6 +399,21 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
     void onUpdateMarketConfig({ sort_mode: next });
   };
 
+  const handleChangeChartScaleMode = (next: MarketChartScaleMode) => {
+    setChartScaleMode(next);
+    void onUpdateMarketConfig({ chart_scale_mode: next });
+  };
+
+  const handleToggleSleepClick = async () => {
+    if (!onTogglePreventSleep || togglingSleep) return;
+    setTogglingSleep(true);
+    try {
+      await onTogglePreventSleep(!preventSleep);
+    } finally {
+      setTogglingSleep(false);
+    }
+  };
+
   const reloadSnapshot = async () => {
     const next = await api.getMarketSnapshot();
     onSnapshotChange(next);
@@ -328,6 +425,8 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
     try {
       const next = await api.refreshMarketQuotes();
       onSnapshotChange(next);
+      const visSyms = next.watchlist.filter((w) => !w.hidden).map((w) => w.symbol);
+      void fetchBatchIntraday(visSyms);
       if (next.last_error) {
         onToast(`刷新异常：${next.last_error}`);
       }
@@ -355,13 +454,63 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
     }
   };
 
+  const handleHideStock = async (symbol: string, name: string, activeAlertCount: number) => {
+    try {
+      await api.setWatchStockHidden(symbol, true);
+      if (expandedSymbol === symbol) setExpandedSymbol(null);
+      if (selected === symbol) select(null);
+      await reloadSnapshot();
+      onToast(
+        activeAlertCount > 0
+          ? `已从列表隐藏「${name}」，后台仍保留 ${activeAlertCount} 条提醒`
+          : `已隐藏「${name}」，可在「后台提醒」中恢复或清理`
+      );
+    } catch {
+      onToast("隐藏标的失败");
+    }
+  };
+
+  const handleUnhideStock = async (symbol: string, name: string) => {
+    try {
+      await api.setWatchStockHidden(symbol, false);
+      await reloadSnapshot();
+      onToast(`已将「${name}」恢复至自选列表`);
+    } catch {
+      onToast("恢复标的失败");
+    }
+  };
+
+  const handleCleanupHidden = async () => {
+    if (cleaningHidden || hiddenCleanable.length === 0) return;
+    setCleaningHidden(true);
+    try {
+      const removed = await api.cleanupInactiveHiddenStocks();
+      await reloadSnapshot();
+      onToast(
+        removed.length > 0
+          ? `已清理 ${removed.length} 只不在列表且无需提醒的标的`
+          : "当前没有可清理的无效标的"
+      );
+    } catch {
+      onToast("清理标的失败");
+    } finally {
+      setCleaningHidden(false);
+    }
+  };
+
   const handleRemoveStock = async (symbol: string, name: string) => {
     try {
       await api.removeWatchStock(symbol);
       if (expandedSymbol === symbol) setExpandedSymbol(null);
       if (selected === symbol) select(null);
+      setIntradayMap((prev) => {
+        if (!(symbol in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[symbol];
+        return copy;
+      });
       await reloadSnapshot();
-      onToast(`已移除 ${name}`);
+      onToast(`已彻底移除 ${name}`);
     } catch {
       onToast("移除标的失败");
     }
@@ -540,7 +689,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           ref={searchWrapRef}
-          className="relative flex min-w-[190px] max-w-md flex-1 items-center gap-1.5"
+          className="relative flex min-w-[180px] max-w-md flex-1 items-center gap-1.5"
         >
           <div
             className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-2.5 py-1.5"
@@ -648,7 +797,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                 borderColor: "var(--bq-border)",
                 background: "var(--bq-surface)",
               }}
-              title={`当前自选共 ${breadth.quoted} 只已取得报价`}
+              title={`当前列表共 ${breadth.quoted} 只已取得报价`}
             >
               <span style={getDeltaStyle(1)}>涨 {breadth.up}</span>
               <span style={getDeltaStyle(-1)}>跌 {breadth.down}</span>
@@ -679,7 +828,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
             )}
             {snapshot?.last_error ? (
               <span style={{ color: "var(--bq-danger)" }}>
-                {watchlist.length === quoteMap.size || !quoteMap.size ? "暂无报价" : "部分缺报"}
+                {visibleWatchlist.length === 0 || !quoteMap.size ? "暂无报价" : "部分缺报"}
               </span>
             ) : (
               !snapshot?.is_trading_time && <span className="opacity-65">休市</span>
@@ -703,7 +852,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
         </div>
       </div>
 
-      {/* Row 2: Compact Utility & Sort Bar */}
+      {/* Row 2: Compact Utility, Sort, Hidden Alerts & Prevent Sleep Bar */}
       <div
         className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs"
         style={{
@@ -742,8 +891,63 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
           </div>
         </div>
 
-        {/* Refresh Interval, Trading Hours & Color Mode */}
+        {/* Utility Controls: Background Hidden Panel, Keep Awake, Interval, Trading Hours, Color Mode */}
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-bq-hidden-panel-toggle="true"
+            onClick={() => setShowHiddenPanel((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition hover:bg-black/5 cursor-pointer whitespace-nowrap"
+            style={{
+              borderColor:
+                showHiddenPanel || hiddenCleanable.length > 0
+                  ? "var(--bq-accent)"
+                  : "var(--bq-border)",
+              background:
+                showHiddenPanel || hiddenCleanable.length > 0
+                  ? "var(--bq-accent-soft)"
+                  : "var(--bq-bg)",
+              color:
+                showHiddenPanel || hiddenCleanable.length > 0
+                  ? "var(--bq-accent)"
+                  : "var(--bq-text)",
+              fontWeight: showHiddenPanel || hiddenCleanable.length > 0 ? 600 : 400,
+            }}
+            title="查看不在列表但保留后台提醒的标的，并支持一键清理无效项"
+          >
+            <Bell size={11} />
+            <span>后台提醒</span>
+            {hiddenStocks.length > 0 && (
+              <span className="font-mono tabular-nums">({hiddenStocks.length})</span>
+            )}
+            {hiddenCleanable.length > 0 && (
+              <span className="ml-0.5 rounded px-1 text-[10px] opacity-90" style={{ background: "var(--bq-bg)" }}>
+                可清{hiddenCleanable.length}
+              </span>
+            )}
+          </button>
+
+          {onTogglePreventSleep && (
+            <button
+              type="button"
+              data-bq-prevent-sleep-toggle="true"
+              disabled={togglingSleep}
+              aria-pressed={preventSleep}
+              onClick={() => void handleToggleSleepClick()}
+              className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition hover:bg-black/5 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              style={{
+                borderColor: preventSleep ? "var(--bq-accent)" : "var(--bq-border)",
+                background: preventSleep ? "var(--bq-accent-soft)" : "var(--bq-bg)",
+                color: preventSleep ? "var(--bq-accent)" : "var(--bq-text)",
+                fontWeight: preventSleep ? 600 : 400,
+              }}
+              title="开启后阻止 Windows 自动息屏与休眠（适合盯盘常亮，退出 BQ 后自动恢复）"
+            >
+              {preventSleep ? <Sun size={11} /> : <Monitor size={11} />}
+              <span>{preventSleep ? "防休眠·开" : "防休眠"}</span>
+            </button>
+          )}
+
           <select
             value={cfg.refresh_interval_secs}
             onChange={(e) => {
@@ -819,6 +1023,177 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
         </div>
       </div>
 
+      {/* Collapsible Hidden Background Alerts & Cleanup Panel */}
+      {showHiddenPanel && (
+        <div
+          data-bq-hidden-panel="true"
+          className="rounded-xl border px-3 py-2.5 text-xs"
+          style={{
+            borderColor: "var(--bq-accent)",
+            background: "var(--bq-surface)",
+          }}
+        >
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold" style={{ color: "var(--bq-accent)" }}>
+                后台监控（不在列表）
+              </span>
+              <span className="opacity-70">
+                监控中 {hiddenActive.length} 只 · 无需提醒可清理 {hiddenCleanable.length} 只
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-bq-cleanup-stale-stocks="true"
+                disabled={cleaningHidden || hiddenCleanable.length === 0}
+                onClick={() => void handleCleanupHidden()}
+                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:bg-black/5 disabled:opacity-45 cursor-pointer"
+                style={{
+                  borderColor:
+                    hiddenCleanable.length > 0 ? "var(--bq-danger)" : "var(--bq-border)",
+                  color:
+                    hiddenCleanable.length > 0 ? "var(--bq-danger)" : "var(--bq-text-muted)",
+                }}
+                title="一键清除所有不在列表且没有启用中提醒规则的标的（及孤立已禁用提醒）"
+              >
+                <Trash2 size={11} />
+                <span>清除无需提醒 ({hiddenCleanable.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHiddenPanel(false)}
+                className="rounded p-1 opacity-60 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                title="收起面板"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+
+          {hiddenStocks.length === 0 ? (
+            <div className="rounded-lg border border-dashed px-3 py-4 text-center text-[11px] opacity-60" style={{ borderColor: "var(--bq-border)" }}>
+              暂无已隐藏的标的。点击自选行操作栏的「隐藏」图标即可在列表中收起它，同时继续在后台保留价格提醒。
+            </div>
+          ) : (
+            <div className="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
+              {hiddenStocks.map((item) => {
+                const q = quoteMap.get(item.symbol);
+                const stockAlerts = alertsBySymbol.get(item.symbol) ?? [];
+                const activeCount = stockAlerts.filter((a) => a.enabled).length;
+                const cleanable = activeCount === 0;
+                return (
+                  <div
+                    key={item.symbol}
+                    data-bq-hidden-stock={item.symbol}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-2"
+                    style={{
+                      borderColor: "var(--bq-border)",
+                      background: "var(--bq-bg)",
+                    }}
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">{q?.name || item.name}</span>
+                        <span className="font-mono text-[10.5px] opacity-55">
+                          {item.symbol.toUpperCase()}
+                        </span>
+                        {q && (
+                          <span className="font-mono text-[11px] tabular-nums" style={getDeltaStyle(q.change)}>
+                            {q.price.toFixed(2)} ({q.change_pct >= 0 ? "+" : ""}{q.change_pct.toFixed(2)}%)
+                          </span>
+                        )}
+                        <span
+                          className="rounded px-1.5 py-0.5 text-[10px]"
+                          style={{
+                            background: cleanable
+                              ? isDarkTheme
+                                ? "rgba(255,255,255,0.08)"
+                                : "rgba(0,0,0,0.06)"
+                              : "var(--bq-accent-soft)",
+                            color: cleanable ? "var(--bq-text-muted)" : "var(--bq-accent)",
+                          }}
+                        >
+                          {cleanable ? "无需提醒（可清理）" : `后台监控中 · ${activeCount} 条提醒`}
+                        </span>
+                      </div>
+
+                      {stockAlerts.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {stockAlerts.map((a) => (
+                            <span
+                              key={a.id}
+                              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px]"
+                              style={{ borderColor: "var(--bq-border)" }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleAlert(a)}
+                                className="cursor-pointer opacity-80 hover:opacity-100"
+                                title={a.enabled ? "暂停此提醒" : "重新启用"}
+                                style={{
+                                  color: a.enabled ? "var(--bq-accent)" : "var(--bq-text-muted)",
+                                }}
+                              >
+                                {a.enabled ? <Bell size={10} /> : <BellOff size={10} />}
+                              </button>
+                              <span className={a.enabled ? "" : "opacity-55 line-through"}>
+                                {formatConditionSummary(a.condition, a.threshold)}
+                              </span>
+                              {a.last_triggered_at && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleResetAlert(a.id)}
+                                  className="cursor-pointer opacity-70 hover:opacity-100"
+                                  title="重置并重新启用"
+                                >
+                                  <RotateCcw size={10} />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteAlert(a.id)}
+                                className="cursor-pointer opacity-65 hover:opacity-100"
+                                style={{ color: "var(--bq-danger)" }}
+                                title="删除此提醒"
+                              >
+                                <X size={10} />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleUnhideStock(item.symbol, q?.name || item.name)}
+                        className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition hover:bg-black/5 cursor-pointer"
+                        style={{ borderColor: "var(--bq-border)" }}
+                        title="恢复显示到自选列表"
+                      >
+                        <Eye size={11} />
+                        恢复列表
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveStock(item.symbol, q?.name || item.name)}
+                        className="rounded-md p-1.5 opacity-70 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                        style={{ color: "var(--bq-danger)" }}
+                        title="彻底移除此标的及所有提醒"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Subtle Recent Alert Trigger Strip */}
       {alertLogs.length > 0 && (
         <div
@@ -868,7 +1243,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
         </div>
       )}
 
-      {/* Clean Streamlined 6-Column Watchlist Table */}
+      {/* Clean 7-Column Watchlist Table with Anti-Flat-Line Intraday Sparklines */}
       <div
         className="min-h-[150px] flex-1 overflow-auto rounded-xl border"
         style={{
@@ -876,15 +1251,21 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
           background: "var(--bq-surface)",
         }}
       >
-        {watchlist.length === 0 ? (
+        {visibleWatchlist.length === 0 ? (
           <div className="flex h-full min-h-[220px] flex-col items-center justify-center gap-1.5 text-sm opacity-60">
-            <div>暂未添加 A 股自选标的</div>
+            <div>
+              {hiddenStocks.length > 0
+                ? "当前列表为空（仍有隐藏标的保留在后台监控）"
+                : "暂未添加 A 股自选标的"}
+            </div>
             <div className="text-xs">
-              在上方输入 6 位代码或股票名称（如 600519 / 贵州茅台）即可开始盯盘
+              {hiddenStocks.length > 0
+                ? "点击上方「后台提醒」即可查看、恢复或一键清理无需提醒的标的"
+                : "在上方输入 6 位代码或股票名称（如 600519 / 贵州茅台）即可开始盯盘"}
             </div>
           </div>
         ) : (
-          <table className="w-full min-w-[520px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[500px] border-collapse text-left text-xs">
             <thead>
               <tr
                 className="sticky top-0 z-10 border-b text-[11px] opacity-80"
@@ -893,9 +1274,17 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                   background: "var(--bq-bg-header)",
                 }}
               >
-                <th className="px-3 py-2 font-medium">标的</th>
-                <th className="px-2.5 py-2 text-right font-medium">最新价</th>
-                <th className="px-2.5 py-2 text-right font-medium" aria-sort={pctAriaSort}>
+                <th className="px-2 py-2 lg:px-3 font-medium">标的</th>
+                <th className="px-1.5 py-2 lg:px-2 text-center font-medium whitespace-nowrap">
+                  分时
+                </th>
+                <th className="px-1.5 py-2 lg:px-2.5 text-right font-medium whitespace-nowrap">
+                  最新价
+                </th>
+                <th
+                  className="px-1.5 py-2 lg:px-2.5 text-right font-medium"
+                  aria-sort={pctAriaSort}
+                >
                   <button
                     type="button"
                     onClick={() => handleChangeSortMode(nextChangePctSortMode(sortMode))}
@@ -917,7 +1306,10 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                     )}
                   </button>
                 </th>
-                <th className="px-2.5 py-2 text-right font-medium" aria-sort={turnoverAriaSort}>
+                <th
+                  className="px-1.5 py-2 lg:px-2.5 text-right font-medium"
+                  aria-sort={turnoverAriaSort}
+                >
                   <button
                     type="button"
                     onClick={() => handleChangeSortMode(nextTurnoverSortMode(sortMode))}
@@ -939,13 +1331,14 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                     )}
                   </button>
                 </th>
-                <th className="px-2.5 py-2 font-medium whitespace-nowrap">价格提醒</th>
-                <th className="px-3 py-2 text-right font-medium whitespace-nowrap">操作</th>
+                <th className="px-1.5 py-2 lg:px-2.5 font-medium whitespace-nowrap">价格提醒</th>
+                <th className="px-2 py-2 lg:px-3 text-right font-medium whitespace-nowrap">操作</th>
               </tr>
             </thead>
             <tbody>
               {sortedWatchlist.map((item) => {
                 const q = quoteMap.get(item.symbol);
+                const intraday = intradayMap[item.symbol] ?? null;
                 const stockAlerts = alertsBySymbol.get(item.symbol) ?? [];
                 const activeAlerts = stockAlerts.filter((a) => a.enabled);
                 const triggeredOnce = stockAlerts.find(
@@ -985,7 +1378,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                       }}
                     >
                       {/* 1. Stock Name + Market Badge + Code & Memo hint */}
-                      <td className="px-3 py-2.5">
+                      <td className="px-2 py-2.5 lg:px-3">
                         <div className="flex items-center gap-1.5">
                           {item.pinned && (
                             <Pin
@@ -1015,10 +1408,25 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                         </div>
                       </td>
 
-                      {/* 2. Latest Price + Open Sub-line */}
-                      <td className="px-2.5 py-2.5 text-right tabular-nums">
+                      {/* 2. Intraday Mini Sparkline (Auto-scaled to prevent flat lines) */}
+                      <td className="px-1.5 py-1.5 lg:px-2">
+                        <div className="mx-auto w-[78px] max-lg:scale-90 origin-center">
+                          <MiniIntradaySparkline
+                            symbol={item.symbol}
+                            series={intraday}
+                            prevClose={q?.prev_close ?? 0}
+                            change={delta}
+                            colorScheme={cfg.color_scheme}
+                            isDarkTheme={isDarkTheme}
+                            mode={chartScaleMode}
+                          />
+                        </div>
+                      </td>
+
+                      {/* 3. Latest Price + Open Sub-line */}
+                      <td className="px-1.5 py-2.5 lg:px-2.5 text-right tabular-nums">
                         <div
-                          className="font-mono text-[13.5px] font-semibold leading-tight"
+                          className="font-mono text-[13px] lg:text-[13.5px] font-semibold leading-tight"
                           style={deltaStyle}
                         >
                           {q ? q.price.toFixed(2) : "--"}
@@ -1030,12 +1438,12 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                         )}
                       </td>
 
-                      {/* 3. Merged Change % Pill + Change Amount Sub-line */}
-                      <td className="px-2.5 py-2.5 text-right tabular-nums">
+                      {/* 4. Merged Change % Pill + Change Amount Sub-line */}
+                      <td className="px-1.5 py-2.5 lg:px-2.5 text-right tabular-nums">
                         {q ? (
                           <div className="flex flex-col items-end">
                             <span
-                              className="inline-flex justify-end rounded-md px-1.5 py-0.5 font-mono text-[12px] font-semibold leading-tight whitespace-nowrap"
+                              className="inline-flex justify-end rounded-md px-1.5 py-0.5 font-mono text-[11.5px] lg:text-[12px] font-semibold leading-tight whitespace-nowrap"
                               style={deltaBadgeStyle}
                             >
                               {prefix}
@@ -1058,12 +1466,12 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                         )}
                       </td>
 
-                      {/* 4. Turnover + Turnover Rate / Amplitude Sub-line (replaces 日内区间) */}
+                      {/* 5. Turnover + Turnover Rate / Amplitude Sub-line */}
                       <td
-                        className="px-2.5 py-2.5 text-right tabular-nums"
+                        className="px-1.5 py-2.5 lg:px-2.5 text-right tabular-nums"
                         title={buildQuoteTooltip(q)}
                       >
-                        <div className="font-mono text-[12px] font-medium leading-tight whitespace-nowrap">
+                        <div className="font-mono text-[11.5px] lg:text-[12px] font-medium leading-tight whitespace-nowrap">
                           {q ? formatTurnover(q.turnover) : "--"}
                         </div>
                         {activityLabel && (
@@ -1073,12 +1481,12 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                         )}
                       </td>
 
-                      {/* 5. Price Alert Trigger Pill */}
-                      <td className="px-2.5 py-2.5">
+                      {/* 6. Price Alert Trigger Pill */}
+                      <td className="px-1.5 py-2.5 lg:px-2.5">
                         <button
                           type="button"
                           onClick={() => handleToggleExpand(item.symbol, q)}
-                          className="inline-flex max-w-[160px] items-center gap-1 truncate rounded-md border px-2 py-0.5 text-[11px] transition hover:bg-black/5 cursor-pointer"
+                          className="inline-flex max-w-[132px] lg:max-w-[160px] items-center gap-1 truncate rounded-md border px-1.5 py-0.5 text-[11px] transition hover:bg-black/5 cursor-pointer"
                           style={{
                             borderColor:
                               activeAlerts.length > 0 || triggeredOnce
@@ -1118,14 +1526,14 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                         </button>
                       </td>
 
-                      {/* 6. Row Actions */}
-                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                      {/* 7. Row Actions */}
+                      <td className="px-2 py-2.5 lg:px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-0.5">
                           <button
                             type="button"
                             onClick={() => handleToggleExpand(item.symbol, q)}
                             title="管理该标的的价格提醒"
-                            className="rounded p-1.5 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                            className="rounded p-1 lg:p-1.5 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
                             style={
                               isExpanded
                                 ? { color: "var(--bq-accent)", opacity: 1 }
@@ -1138,7 +1546,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                             type="button"
                             onClick={() => void handleTogglePin(item.symbol)}
                             title={item.pinned ? "取消置顶" : "置顶该标的"}
-                            className="rounded p-1.5 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                            className="rounded p-1 lg:p-1.5 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
                             style={
                               item.pinned
                                 ? { color: "var(--bq-accent)", opacity: 1 }
@@ -1153,17 +1561,32 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                               void handleWriteStockNote(item.symbol, q?.name || item.name, q)
                             }
                             title="将当前行情写入复盘便签"
-                            className="rounded p-1.5 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                            className="rounded p-1 lg:p-1.5 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
                           >
                             <FilePlus2 size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            data-bq-hide-stock={item.symbol}
+                            onClick={() =>
+                              void handleHideStock(
+                                item.symbol,
+                                q?.name || item.name,
+                                activeAlerts.length
+                              )
+                            }
+                            title="从列表隐藏（保留后台提醒）"
+                            className="rounded p-1 lg:p-1.5 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                          >
+                            <EyeOff size={13} />
                           </button>
                           <button
                             type="button"
                             onClick={() =>
                               void handleRemoveStock(item.symbol, q?.name || item.name)
                             }
-                            title="移除自选"
-                            className="rounded p-1.5 opacity-70 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                            title="移除自选并删除提醒"
+                            className="rounded p-1 lg:p-1.5 opacity-70 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
                             style={{ color: "var(--bq-danger)" }}
                           >
                             <Trash2 size={13} />
@@ -1172,7 +1595,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                       </td>
                     </tr>
 
-                    {/* Expandable Inline Quote Metrics Strip + Stock Memo */}
+                    {/* Expandable Expanded Intraday Chart + Quote Metrics Strip + Stock Memo */}
                     {selected === item.symbol && (
                       <tr
                         className="border-b"
@@ -1181,7 +1604,20 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                           background: "var(--bq-bg)",
                         }}
                       >
-                        <td colSpan={6} className="px-4 py-3">
+                        <td colSpan={7} className="px-4 py-3">
+                          <ExpandedIntradayChart
+                            symbol={item.symbol}
+                            series={intraday}
+                            loading={Boolean(loadingIntraday[item.symbol])}
+                            fallbackPrevClose={q?.prev_close ?? 0}
+                            activeAlerts={activeAlerts}
+                            colorScheme={cfg.color_scheme}
+                            isDarkTheme={isDarkTheme}
+                            change={delta}
+                            scaleMode={chartScaleMode}
+                            onScaleModeChange={handleChangeChartScaleMode}
+                            onRefresh={() => void fetchSingleIntraday(item.symbol, true)}
+                          />
                           {q && (
                             <div
                               data-bq-quote-detail={item.symbol}
@@ -1223,7 +1659,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
                           background: "var(--bq-bg)",
                         }}
                       >
-                        <td colSpan={6} className="px-4 py-3">
+                        <td colSpan={7} className="px-4 py-3">
                           <div className="space-y-2.5">
                             <div className="flex items-center justify-between">
                               <span className="text-xs font-semibold">
@@ -1455,11 +1891,13 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
       {/* Subtle Footer Note */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-55">
         <span>
-          点击表头「涨跌幅 / 成交额」排序 · 点击任意行查看完整行情并记录备注 · 数据仅作盯盘参考
+          点击表头「涨跌幅 / 成交额」排序 · 点击任意行展开分时大图与备注 · 可隐藏标的保留后台提醒
         </span>
         <span>
           {sortMode !== "default" ? `当前按${SORT_MODE_LABELS[sortMode]} · ` : ""}
-          自选 {watchlist.length} 只 · 启用提醒 {alerts.filter((a) => a.enabled).length} 条
+          列表 {visibleWatchlist.length} 只
+          {hiddenStocks.length > 0 ? ` · 隐藏 ${hiddenStocks.length} 只` : ""} · 启用提醒{" "}
+          {alerts.filter((a) => a.enabled).length} 条
         </span>
       </div>
     </div>

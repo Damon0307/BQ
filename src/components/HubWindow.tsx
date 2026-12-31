@@ -601,6 +601,37 @@ export const HubWindow: React.FC<HubWindowProps> = ({
     }
   };
 
+  // Best-effort Screen Wake Lock fallback in browser preview mode (Windows desktop uses Win32 SetThreadExecutionState)
+  useEffect(() => {
+    if (isTauriRuntime() || !config?.prevent_sleep) return;
+    let sentinel: { release?: () => Promise<void> } | null = null;
+    let cancelled = false;
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> };
+    };
+    const requestLock = async () => {
+      try {
+        if (nav.wakeLock && !cancelled && document.visibilityState === "visible") {
+          sentinel = await nav.wakeLock.request("screen");
+        }
+      } catch {
+        // Ignore browsers/iframes blocking wake lock
+      }
+    };
+    void requestLock();
+    const onVis = () => {
+      if (document.visibilityState === "visible" && !sentinel) {
+        void requestLock();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVis);
+      void sentinel?.release?.().catch(() => {});
+    };
+  }, [config?.prevent_sleep]);
+
   const handleUpdateMarketConfig = async (patch: Partial<MarketConfig>) => {
     if (!configRef.current) return;
     await handleUpdateConfig((prev) => ({
@@ -610,6 +641,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         trading_hours_only: prev.market?.trading_hours_only ?? true,
         color_scheme: prev.market?.color_scheme ?? "soft-cn",
         sort_mode: prev.market?.sort_mode ?? "default",
+        chart_scale_mode: prev.market?.chart_scale_mode ?? "auto",
         ...patch,
       },
     }));
@@ -661,7 +693,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v1.0.1" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v1.0.2" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -687,7 +719,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v1.0.1 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v1.0.2 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -1395,6 +1427,10 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <MarketWatchView key={importEpoch}
               snapshot={marketSnapshot}
               isDarkTheme={activeSkin === "midnight-dark"||activeSkin==="changan"||view.phase==="夜晚"}
+              preventSleep={Boolean(config?.prevent_sleep)}
+              onTogglePreventSleep={async (next) => {
+                await handleUpdateConfig({ prevent_sleep: next });
+              }}
               onSnapshotChange={setMarketSnapshot}
               onUpdateMarketConfig={handleUpdateMarketConfig}
               onCreatedNote={(note) => {
@@ -1769,6 +1805,19 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                     checked={config.auto_start}
                     onChange={(e) =>
                       void handleUpdateConfig({ auto_start: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-[var(--bq-accent)]"
+                  />
+                </label>
+
+                <label className="flex cursor-pointer items-center justify-between">
+                  <span>阻止屏幕休眠（防息屏，盯盘或阅读时保持屏幕常亮）</span>
+                  <input
+                    type="checkbox"
+                    data-bq-settings-prevent-sleep="true"
+                    checked={Boolean(config.prevent_sleep)}
+                    onChange={(e) =>
+                      void handleUpdateConfig({ prevent_sleep: e.target.checked })
                     }
                     className="h-4 w-4 accent-[var(--bq-accent)]"
                   />

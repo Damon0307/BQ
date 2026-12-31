@@ -128,6 +128,7 @@ impl StorageEngine {
                 symbol TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 pinned INTEGER NOT NULL DEFAULT 0,
+                hidden INTEGER NOT NULL DEFAULT 0,
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
@@ -178,6 +179,10 @@ impl StorageEngine {
         );
         let _ = conn.execute(
             "ALTER TABLE notes_meta ADD COLUMN workspace TEXT NOT NULL DEFAULT '默认'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE watchlist_items ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
             [],
         );
 
@@ -2015,7 +2020,7 @@ impl StorageEngine {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT symbol, name, pinned, sort_order, created_at
+                "SELECT symbol, name, pinned, hidden, sort_order, created_at
                  FROM watchlist_items
                  ORDER BY pinned DESC, sort_order ASC, created_at ASC",
             )
@@ -2026,8 +2031,9 @@ impl StorageEngine {
                     symbol: row.get(0)?,
                     name: row.get(1)?,
                     pinned: row.get::<_, i64>(2)? != 0,
-                    sort_order: row.get(3)?,
-                    created_at: row.get(4)?,
+                    hidden: row.get::<_, i64>(3)? != 0,
+                    sort_order: row.get(4)?,
+                    created_at: row.get(5)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -2055,27 +2061,104 @@ impl StorageEngine {
         };
         self.conn
             .execute(
-                "INSERT INTO watchlist_items (symbol, name, pinned, sort_order, created_at)
-                 VALUES (?1, ?2, 0, ?3, ?4)
-                 ON CONFLICT(symbol) DO UPDATE SET name = CASE WHEN excluded.name != excluded.symbol THEN excluded.name ELSE watchlist_items.name END",
+                "INSERT INTO watchlist_items (symbol, name, pinned, hidden, sort_order, created_at)
+                 VALUES (?1, ?2, 0, 0, ?3, ?4)
+                 ON CONFLICT(symbol) DO UPDATE SET hidden = 0, name = CASE WHEN excluded.name != excluded.symbol THEN excluded.name ELSE watchlist_items.name END",
                 params![symbol, display_name, next_order, now],
             )
             .map_err(|e| e.to_string())?;
         self.conn
             .query_row(
-                "SELECT symbol, name, pinned, sort_order, created_at FROM watchlist_items WHERE symbol = ?1",
+                "SELECT symbol, name, pinned, hidden, sort_order, created_at FROM watchlist_items WHERE symbol = ?1",
                 params![symbol],
                 |row| {
                     Ok(WatchStock {
                         symbol: row.get(0)?,
                         name: row.get(1)?,
                         pinned: row.get::<_, i64>(2)? != 0,
-                        sort_order: row.get(3)?,
-                        created_at: row.get(4)?,
+                        hidden: row.get::<_, i64>(3)? != 0,
+                        sort_order: row.get(4)?,
+                        created_at: row.get(5)?,
                     })
                 },
             )
             .map_err(|e| e.to_string())
+    }
+
+    pub fn set_watch_stock_hidden(&self, symbol: &str, hidden: bool) -> Result<WatchStock, String> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE watchlist_items SET hidden = ?1 WHERE symbol = ?2",
+                params![hidden as i64, symbol],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err("未找到关注标的".into());
+        }
+        self.conn
+            .query_row(
+                "SELECT symbol, name, pinned, hidden, sort_order, created_at FROM watchlist_items WHERE symbol = ?1",
+                params![symbol],
+                |row| {
+                    Ok(WatchStock {
+                        symbol: row.get(0)?,
+                        name: row.get(1)?,
+                        pinned: row.get::<_, i64>(2)? != 0,
+                        hidden: row.get::<_, i64>(3)? != 0,
+                        sort_order: row.get(4)?,
+                        created_at: row.get(5)?,
+                    })
+                },
+            )
+            .map_err(|e| format!("未找到关注标的: {e}"))
+    }
+
+    /// Removes hidden stocks that no longer have any enabled price alerts, plus any orphaned disabled alerts.
+    pub fn cleanup_inactive_hidden_stocks(&self) -> Result<Vec<String>, String> {
+        let symbols: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT symbol FROM watchlist_items
+                     WHERE hidden = 1
+                       AND NOT EXISTS (
+                           SELECT 1 FROM price_alerts
+                           WHERE price_alerts.symbol = watchlist_items.symbol
+                             AND price_alerts.enabled = 1
+                       )",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| e.to_string())?);
+            }
+            out
+        };
+
+        for sym in &symbols {
+            self.conn
+                .execute("DELETE FROM price_alerts WHERE symbol = ?1", params![sym])
+                .map_err(|e| e.to_string())?;
+            self.conn
+                .execute("DELETE FROM watchlist_items WHERE symbol = ?1", params![sym])
+                .map_err(|e| e.to_string())?;
+        }
+
+        // Also prune orphaned disabled alerts whose stock is no longer in watchlist_items.
+        self.conn
+            .execute(
+                "DELETE FROM price_alerts
+                 WHERE enabled = 0
+                   AND symbol NOT IN (SELECT symbol FROM watchlist_items)",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+
+        Ok(symbols)
     }
 
     pub fn update_watch_stock_name(&self, symbol: &str, name: &str) {
@@ -2112,15 +2195,16 @@ impl StorageEngine {
             .map_err(|e| e.to_string())?;
         self.conn
             .query_row(
-                "SELECT symbol, name, pinned, sort_order, created_at FROM watchlist_items WHERE symbol = ?1",
+                "SELECT symbol, name, pinned, hidden, sort_order, created_at FROM watchlist_items WHERE symbol = ?1",
                 params![symbol],
                 |row| {
                     Ok(WatchStock {
                         symbol: row.get(0)?,
                         name: row.get(1)?,
                         pinned: row.get::<_, i64>(2)? != 0,
-                        sort_order: row.get(3)?,
-                        created_at: row.get(4)?,
+                        hidden: row.get::<_, i64>(3)? != 0,
+                        sort_order: row.get(4)?,
+                        created_at: row.get(5)?,
                     })
                 },
             )
@@ -2650,6 +2734,92 @@ mod tests {
         let db = open();
         assert_eq!(db.list_price_alerts().unwrap().len(),2);
         assert!(db.list_notes(false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn hidden_stock_alert_retention_and_cleanup() {
+        let root = tempdir().unwrap();
+        let db = StorageEngine::open(Some(root.path().to_path_buf())).unwrap();
+
+        // Visible stock with NO alert -> must survive cleanup
+        db.add_watch_stock("sh000001", "上证指数").unwrap();
+        // Hidden stock WITH enabled alert -> must survive cleanup
+        db.add_watch_stock("sh600519", "贵州茅台").unwrap();
+        db.upsert_price_alert(PriceAlertPayload {
+            id: None,
+            symbol: "sh600519".into(),
+            stock_name: "贵州茅台".into(),
+            condition: "price_gte".into(),
+            threshold: 1600.0,
+            repeat_mode: "once".into(),
+            cooldown_minutes: 30,
+            note: "突破提醒".into(),
+            write_to_note: false,
+            enabled: true,
+        })
+        .unwrap();
+        let hidden_active = db.set_watch_stock_hidden("sh600519", true).unwrap();
+        assert!(hidden_active.hidden);
+
+        // Hidden stock WITH disabled/triggered alert -> must be cleaned up
+        db.add_watch_stock("sz300750", "宁德时代").unwrap();
+        db.upsert_price_alert(PriceAlertPayload {
+            id: None,
+            symbol: "sz300750".into(),
+            stock_name: "宁德时代".into(),
+            condition: "price_lte".into(),
+            threshold: 250.0,
+            repeat_mode: "once".into(),
+            cooldown_minutes: 30,
+            note: "已触发".into(),
+            write_to_note: false,
+            enabled: false,
+        })
+        .unwrap();
+        db.set_watch_stock_hidden("sz300750", true).unwrap();
+
+        // Hidden stock with NO alerts -> must be cleaned up
+        db.add_watch_stock("sz000858", "五粮液").unwrap();
+        db.set_watch_stock_hidden("sz000858", true).unwrap();
+
+        // Orphaned disabled alert with no watchlist entry -> must be pruned
+        db.upsert_price_alert(PriceAlertPayload {
+            id: Some("orphan-disabled".into()),
+            symbol: "sz002594".into(),
+            stock_name: "比亚迪".into(),
+            condition: "price_gte".into(),
+            threshold: 300.0,
+            repeat_mode: "once".into(),
+            cooldown_minutes: 30,
+            note: "孤立禁用".into(),
+            write_to_note: false,
+            enabled: false,
+        })
+        .unwrap();
+
+        let mut removed = db.cleanup_inactive_hidden_stocks().unwrap();
+        removed.sort();
+        assert_eq!(removed, vec!["sz000858".to_string(), "sz300750".to_string()]);
+
+        let remaining_syms: Vec<String> = db
+            .list_watchlist()
+            .unwrap()
+            .into_iter()
+            .map(|w| w.symbol)
+            .collect();
+        assert_eq!(remaining_syms, vec!["sh000001".to_string(), "sh600519".to_string()]);
+        let alert_syms: Vec<String> = db
+            .list_price_alerts()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.symbol)
+            .collect();
+        assert_eq!(alert_syms, vec!["sh600519".to_string()]);
+
+        // Re-adding hidden stock brings it back to visible list while keeping its alert
+        let restored = db.add_watch_stock("sh600519", "贵州茅台").unwrap();
+        assert!(!restored.hidden);
+        assert_eq!(db.list_price_alerts().unwrap().len(), 1);
     }
 
     #[test]

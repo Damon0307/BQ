@@ -224,8 +224,8 @@ impl StorageEngine {
     fn merge_extras(&self, extra: Extras, replace: bool) -> Result<(),String> {
         let policy=if replace {"REPLACE"} else {"IGNORE"};
         for w in extra.watchlist {
-            self.conn.execute(&format!("INSERT OR {policy} INTO watchlist_items(symbol,name,pinned,sort_order,created_at) VALUES(?,?,?,?,?)"),
-                params![w.symbol,w.name,w.pinned,w.sort_order,w.created_at]).map_err(err)?;
+            self.conn.execute(&format!("INSERT OR {policy} INTO watchlist_items(symbol,name,pinned,hidden,sort_order,created_at) VALUES(?,?,?,?,?,?)"),
+                params![w.symbol,w.name,w.pinned,w.hidden as i64,w.sort_order,w.created_at]).map_err(err)?;
         }
         for (s,v) in extra.memos {
             self.conn.execute(&format!("INSERT OR {policy} INTO stock_memos(symbol,fields) VALUES(?,?)"),

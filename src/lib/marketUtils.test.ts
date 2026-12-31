@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StockQuote, WatchStock } from "../types";
+import { PriceAlert, StockQuote, WatchStock } from "../types";
 import {
   computeAmplitudePct,
   formatTurnover,
@@ -8,15 +8,24 @@ import {
   getMarketBadge,
   nextChangePctSortMode,
   nextTurnoverSortMode,
+  normalizeChartScaleMode,
   normalizeSortMode,
+  partitionWatchlist,
   sortWatchlist,
   summarizeMarketBreadth,
 } from "./marketUtils";
 
-const makeStock = (symbol: string, name: string, pinned: boolean, sort_order: number): WatchStock => ({
+const makeStock = (
+  symbol: string,
+  name: string,
+  pinned: boolean,
+  sort_order: number,
+  hidden = false
+): WatchStock => ({
   symbol,
   name,
   pinned,
+  hidden,
   sort_order,
   created_at: "2026-12-29T00:00:00Z",
 });
@@ -62,6 +71,9 @@ describe("marketUtils", () => {
   it("normalizes and cycles sort modes cleanly", () => {
     expect(normalizeSortMode("invalid")).toBe("default");
     expect(normalizeSortMode("change_pct_asc")).toBe("change_pct_asc");
+    expect(normalizeChartScaleMode("invalid")).toBe("auto");
+    expect(normalizeChartScaleMode("symmetric")).toBe("symmetric");
+    expect(normalizeChartScaleMode("limit")).toBe("limit");
 
     expect(nextChangePctSortMode("default")).toBe("change_pct_desc");
     expect(nextChangePctSortMode("turnover_desc")).toBe("change_pct_desc");
@@ -146,5 +158,51 @@ describe("marketUtils", () => {
       flat: 0,
       quoted: 3,
     });
+  });
+
+  it("partitions visible, hiddenActive, and hiddenCleanable watchlist items accurately", () => {
+    const items: WatchStock[] = [
+      makeStock("sh000001", "上证指数", true, 1, false),
+      makeStock("sh600519", "贵州茅台", false, 2, true),
+      makeStock("sz300750", "宁德时代", false, 3, true),
+      makeStock("sz000858", "五粮液", false, 4, true),
+    ];
+    const alerts: PriceAlert[] = [
+      {
+        id: "a1",
+        symbol: "sh600519",
+        stock_name: "贵州茅台",
+        condition: "price_gte",
+        threshold: 1600,
+        repeat_mode: "once",
+        cooldown_minutes: 30,
+        note: "",
+        write_to_note: false,
+        enabled: true,
+        last_triggered_at: null,
+        last_triggered_price: null,
+        created_at: "2026-12-29T00:00:00Z",
+      },
+      {
+        id: "a2",
+        symbol: "sz300750",
+        stock_name: "宁德时代",
+        condition: "price_lte",
+        threshold: 250,
+        repeat_mode: "once",
+        cooldown_minutes: 30,
+        note: "",
+        write_to_note: false,
+        enabled: false,
+        last_triggered_at: "2026-12-29T02:00:00Z",
+        last_triggered_price: 249,
+        created_at: "2026-12-29T00:00:00Z",
+      },
+    ];
+    const part = partitionWatchlist(items, alerts);
+    expect(part.visible.map((s) => s.symbol)).toEqual(["sh000001"]);
+    expect(part.hidden.map((s) => s.symbol)).toEqual(["sh600519", "sz300750", "sz000858"]);
+    expect(part.hiddenActive.map((s) => s.symbol)).toEqual(["sh600519"]);
+    expect(part.hiddenCleanable.map((s) => s.symbol)).toEqual(["sz300750", "sz000858"]);
   });
 });

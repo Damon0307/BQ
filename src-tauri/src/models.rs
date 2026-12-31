@@ -251,6 +251,8 @@ pub struct AppConfig {
     pub active_workspace: String,
     #[serde(default)]
     pub break_reminder_enabled: bool,
+    #[serde(default)]
+    pub prevent_sleep: bool,
     pub auto_start: bool,
     pub clipboard_monitor_enabled: bool,
     pub clipboard_max_items: usize,
@@ -287,6 +289,7 @@ impl Default for AppConfig {
             workspaces: default_workspaces(),
             active_workspace: default_active_workspace(),
             break_reminder_enabled: false,
+            prevent_sleep: false,
             auto_start: false,
             clipboard_monitor_enabled: true,
             clipboard_max_items: 100,
@@ -340,6 +343,9 @@ fn default_market_color_scheme() -> String {
 fn default_market_sort_mode() -> String {
     "default".into()
 }
+fn default_market_chart_scale_mode() -> String {
+    "auto".into()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MarketConfig {
@@ -357,6 +363,9 @@ pub struct MarketConfig {
     /// default | change_pct_desc | change_pct_asc | turnover_desc | turnover_asc
     #[serde(default = "default_market_sort_mode")]
     pub sort_mode: String,
+    /// auto | symmetric | limit
+    #[serde(default = "default_market_chart_scale_mode")]
+    pub chart_scale_mode: String,
 }
 
 impl Default for MarketConfig {
@@ -367,6 +376,7 @@ impl Default for MarketConfig {
             trading_hours_only: true,
             color_scheme: default_market_color_scheme(),
             sort_mode: default_market_sort_mode(),
+            chart_scale_mode: default_market_chart_scale_mode(),
         }
     }
 }
@@ -376,8 +386,29 @@ pub struct WatchStock {
     pub symbol: String,
     pub name: String,
     pub pinned: bool,
+    #[serde(default)]
+    pub hidden: bool,
     pub sort_order: i64,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct IntradayPoint {
+    /// "HH:MM" (09:30..15:00)
+    pub time: String,
+    pub price: f64,
+    #[serde(default)]
+    pub avg_price: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StockIntraday {
+    pub symbol: String,
+    pub prev_close: f64,
+    pub trade_date: String,
+    pub points: Vec<IntradayPoint>,
+    pub source: String,
+    pub fetched_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,11 +1,12 @@
 use crate::models::{
-    MarketSnapshot, PriceAlert, PriceAlertLog, QuoteSourceHealth, StockQuote, StockSearchResult,
+    IntradayPoint, MarketSnapshot, PriceAlert, PriceAlertLog, QuoteSourceHealth, StockIntraday,
+    StockQuote, StockSearchResult,
 };
 use crate::windows::AppState;
 use chrono::{DateTime, Datelike, FixedOffset, Timelike, Utc, Weekday};
 use encoding_rs::GB18030;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -16,6 +17,9 @@ const USER_AGENT: &str =
 
 pub struct MarketRuntimeState {
     pub quotes: HashMap<String, StockQuote>,
+    pub intraday: HashMap<String, StockIntraday>,
+    pub intraday_fetched_at: HashMap<String, Instant>,
+    pub session_ticks: HashMap<String, (String, Vec<IntradayPoint>)>,
     pub active_source: Option<String>,
     pub last_refresh_at: Option<String>,
     pub last_error: Option<String>,
@@ -44,6 +48,9 @@ impl Default for MarketRuntimeState {
         }
         Self {
             quotes: HashMap::new(),
+            intraday: HashMap::new(),
+            intraday_fetched_at: HashMap::new(),
+            session_ticks: HashMap::new(),
             active_source: None,
             last_refresh_at: None,
             last_error: None,
@@ -796,6 +803,446 @@ pub fn should_trigger_alert(alert: &PriceAlert, quote: &StockQuote, now_utc: Dat
     true
 }
 
+fn record_session_tick(
+    rt: &mut MarketRuntimeState,
+    quote: &StockQuote,
+    now_utc: DateTime<Utc>,
+) {
+    if quote.price <= 0.0 || !quote.price.is_finite() {
+        return;
+    }
+    let bj = now_utc.with_timezone(&beijing_offset());
+    let trade_date = bj.format("%Y-%m-%d").to_string();
+    let time_str = bj.format("%H:%M").to_string();
+    let entry = rt
+        .session_ticks
+        .entry(quote.symbol.clone())
+        .or_insert_with(|| (trade_date.clone(), Vec::new()));
+    if entry.0 != trade_date {
+        entry.0 = trade_date;
+        entry.1.clear();
+    }
+    if let Some(last) = entry.1.last_mut() {
+        if last.time == time_str {
+            last.price = quote.price;
+            return;
+        }
+    }
+    entry.1.push(IntradayPoint {
+        time: time_str,
+        price: quote.price,
+        avg_price: None,
+    });
+    if entry.1.len() > 241 {
+        let excess = entry.1.len() - 241;
+        entry.1.drain(0..excess);
+    }
+}
+
+fn format_hhmm(raw: &str) -> Option<String> {
+    let digits = raw.trim();
+    if digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit()) {
+        Some(format!("{}:{}", &digits[0..2], &digits[2..4]))
+    } else if digits.len() == 5 && digits.as_bytes()[2] == b':' {
+        Some(digits.to_string())
+    } else {
+        None
+    }
+}
+
+fn format_yyyymmdd(raw: &str) -> String {
+    let t = raw.trim();
+    if t.len() == 8 && t.bytes().all(|b| b.is_ascii_digit()) {
+        format!("{}-{}-{}", &t[0..4], &t[4..6], &t[6..8])
+    } else {
+        t.to_string()
+    }
+}
+
+fn valid_avg_price(candidate: f64, ref_price: f64) -> Option<f64> {
+    if !candidate.is_finite() || candidate <= 0.0 || !ref_price.is_finite() || ref_price <= 0.0 {
+        return None;
+    }
+    let ratio = candidate / ref_price;
+    if (0.5..=2.0).contains(&ratio) {
+        Some((candidate * 1000.0).round() / 1000.0)
+    } else {
+        None
+    }
+}
+
+fn is_index_symbol(symbol: &str) -> bool {
+    let lower = symbol.to_ascii_lowercase();
+    lower.starts_with("sh000") || lower.starts_with("sz399")
+}
+
+/// Pure parser for Tencent (`web.ifzq.gtimg.cn/appstock/app/minute/query?code=...`) JSON.
+pub fn parse_tencent_intraday(
+    body: &str,
+    symbol: &str,
+    fallback_prev_close: f64,
+    now_iso: &str,
+) -> Option<StockIntraday> {
+    let sym = symbol.trim().to_ascii_lowercase();
+    let root: Value = serde_json::from_str(body).ok()?;
+    let node = root.get("data")?.get(&sym)?;
+    let data_obj = node.get("data")?;
+    let rows = data_obj.get("data")?.as_array()?;
+    let trade_date = data_obj
+        .get("date")
+        .and_then(|v| v.as_str())
+        .map(format_yyyymmdd)
+        .unwrap_or_default();
+
+    let qt_prev_close = node
+        .get("qt")
+        .and_then(|v| v.get(&sym))
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.get(4))
+        .and_then(|v| v.as_str())
+        .map(parse_f64_or_zero)
+        .unwrap_or(0.0);
+
+    let index_flag = is_index_symbol(&sym);
+    let mut points: Vec<IntradayPoint> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(line) = row.as_str() else {
+            continue;
+        };
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let Some(time) = format_hhmm(parts[0]) else {
+            continue;
+        };
+        let price = parse_f64_or_zero(parts[1]);
+        if price <= 0.0 || !price.is_finite() {
+            continue;
+        }
+        let avg_price = if !index_flag && parts.len() >= 4 {
+            let cum_vol = parse_f64_or_zero(parts[2]);
+            let cum_amt = parse_f64_or_zero(parts[3]);
+            if cum_vol > 0.0 && cum_amt > 0.0 {
+                // Tencent reports shares or lots depending on security type; accept only realistic ratio.
+                valid_avg_price(cum_amt / (cum_vol * 100.0), price)
+                    .or_else(|| valid_avg_price(cum_amt / cum_vol, price))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some(last) = points.last_mut() {
+            if last.time == time {
+                last.price = price;
+                last.avg_price = avg_price;
+                continue;
+            }
+        }
+        points.push(IntradayPoint {
+            time,
+            price,
+            avg_price,
+        });
+    }
+
+    if points.is_empty() {
+        return None;
+    }
+
+    let prev_close = if fallback_prev_close.is_finite() && fallback_prev_close > 0.0 {
+        fallback_prev_close
+    } else if qt_prev_close.is_finite() && qt_prev_close > 0.0 {
+        qt_prev_close
+    } else {
+        points[0].price
+    };
+
+    Some(StockIntraday {
+        symbol: sym,
+        prev_close,
+        trade_date,
+        points,
+        source: "tencent".into(),
+        fetched_at: now_iso.to_string(),
+    })
+}
+
+/// Pure parser for Eastmoney (`push2his.eastmoney.com/api/qt/stock/trends2/get`) JSON.
+pub fn parse_eastmoney_intraday(
+    body: &str,
+    symbol: &str,
+    fallback_prev_close: f64,
+    now_iso: &str,
+) -> Option<StockIntraday> {
+    let sym = symbol.trim().to_ascii_lowercase();
+    let root: Value = serde_json::from_str(body).ok()?;
+    let data = root.get("data")?;
+    let trends = data.get("trends")?.as_array()?;
+    let em_prev_close = data.get("preClose").map(json_f64).unwrap_or(0.0);
+    let index_flag = is_index_symbol(&sym);
+
+    let mut trade_date = String::new();
+    let mut points: Vec<IntradayPoint> = Vec::with_capacity(trends.len());
+    for row in trends {
+        let Some(line) = row.as_str() else {
+            continue;
+        };
+        let parts: Vec<&str> = line.split(',').collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let dt = parts[0].trim();
+        let (date_part, time_part) = dt.split_once(' ').unwrap_or(("", dt));
+        if trade_date.is_empty() && !date_part.is_empty() {
+            trade_date = date_part.to_string();
+        }
+        let Some(time) = format_hhmm(time_part) else {
+            continue;
+        };
+        let close_p = parse_f64_or_zero(parts[2]);
+        let price = if close_p > 0.0 {
+            close_p
+        } else {
+            parse_f64_or_zero(parts[1])
+        };
+        if price <= 0.0 || !price.is_finite() {
+            continue;
+        }
+        let avg_price = if !index_flag && parts.len() >= 8 {
+            valid_avg_price(parse_f64_or_zero(parts[7]), price)
+        } else {
+            None
+        };
+        if let Some(last) = points.last_mut() {
+            if last.time == time {
+                last.price = price;
+                last.avg_price = avg_price;
+                continue;
+            }
+        }
+        points.push(IntradayPoint {
+            time,
+            price,
+            avg_price,
+        });
+    }
+
+    if points.is_empty() {
+        return None;
+    }
+
+    let prev_close = if fallback_prev_close.is_finite() && fallback_prev_close > 0.0 {
+        fallback_prev_close
+    } else if em_prev_close.is_finite() && em_prev_close > 0.0 {
+        em_prev_close
+    } else {
+        points[0].price
+    };
+
+    Some(StockIntraday {
+        symbol: sym,
+        prev_close,
+        trade_date,
+        points,
+        source: "eastmoney".into(),
+        fetched_at: now_iso.to_string(),
+    })
+}
+
+async fn fetch_intraday_remote(
+    client: &reqwest::Client,
+    symbol: &str,
+    fallback_prev_close: f64,
+) -> Option<StockIntraday> {
+    let now_iso = Utc::now().to_rfc3339();
+    // 1. Tencent minute query
+    let tencent_url = format!("https://web.ifzq.gtimg.cn/appstock/app/minute/query?code={symbol}");
+    if let Ok(resp) = client
+        .get(&tencent_url)
+        .header("Referer", "https://gu.qq.com/")
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(body) = resp.text().await {
+                if let Some(parsed) =
+                    parse_tencent_intraday(&body, symbol, fallback_prev_close, &now_iso)
+                {
+                    return Some(parsed);
+                }
+            }
+        }
+    }
+
+    // 2. Eastmoney trends2 fallback
+    if let Some(secid) = to_eastmoney_secid(symbol) {
+        let em_url = format!(
+            "https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1&iscr=0&secid={secid}"
+        );
+        if let Ok(resp) = client
+            .get(&em_url)
+            .header("Referer", "https://quote.eastmoney.com/")
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    if let Some(parsed) =
+                        parse_eastmoney_intraday(&body, symbol, fallback_prev_close, &now_iso)
+                    {
+                        return Some(parsed);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn intraday_cache_ttl() -> Duration {
+    if is_a_share_trading_time() {
+        Duration::from_secs(45)
+    } else {
+        Duration::from_secs(600)
+    }
+}
+
+pub async fn fetch_stock_intraday(
+    app: &AppHandle,
+    symbol: &str,
+    force: bool,
+) -> Result<StockIntraday, String> {
+    let normalized = normalize_a_share_symbol(symbol)?;
+    let (client, runtime, cached, fresh, fallback_prev_close, fallback_session) = {
+        let state = app.state::<AppState>();
+        let rt = state.market_runtime.lock().map_err(|e| e.to_string())?;
+        let ttl = intraday_cache_ttl();
+        let is_fresh = !force
+            && rt
+                .intraday_fetched_at
+                .get(&normalized)
+                .map(|t| t.elapsed() < ttl)
+                .unwrap_or(false)
+            && rt.intraday.contains_key(&normalized);
+        let prev = rt
+            .quotes
+            .get(&normalized)
+            .map(|q| q.prev_close)
+            .unwrap_or(0.0);
+        let ticks = rt.session_ticks.get(&normalized).cloned();
+        (
+            state.http_client.clone(),
+            Arc::clone(&state.market_runtime),
+            rt.intraday.get(&normalized).cloned(),
+            is_fresh,
+            prev,
+            ticks,
+        )
+    };
+
+    if fresh {
+        if let Some(hit) = cached {
+            return Ok(hit);
+        }
+    }
+
+    if let Some(remote) = fetch_intraday_remote(&client, &normalized, fallback_prev_close).await {
+        if let Ok(mut rt) = runtime.lock() {
+            rt.intraday.insert(normalized.clone(), remote.clone());
+            rt.intraday_fetched_at
+                .insert(normalized.clone(), Instant::now());
+        }
+        return Ok(remote);
+    }
+
+    if let Some((trade_date, pts)) = fallback_session {
+        if pts.len() >= 2 {
+            let prev = if fallback_prev_close > 0.0 {
+                fallback_prev_close
+            } else {
+                pts[0].price
+            };
+            return Ok(StockIntraday {
+                symbol: normalized,
+                prev_close: prev,
+                trade_date,
+                points: pts,
+                source: "session".into(),
+                fetched_at: Utc::now().to_rfc3339(),
+            });
+        }
+    }
+
+    if let Some(stale) = cached {
+        return Ok(stale);
+    }
+
+    Ok(StockIntraday {
+        symbol: normalized,
+        prev_close: fallback_prev_close.max(0.0),
+        trade_date: String::new(),
+        points: Vec::new(),
+        source: "empty".into(),
+        fetched_at: Utc::now().to_rfc3339(),
+    })
+}
+
+pub async fn fetch_market_intraday_batch(
+    app: &AppHandle,
+    symbols: Vec<String>,
+) -> Result<HashMap<String, StockIntraday>, String> {
+    let mut unique = Vec::new();
+    let mut seen = HashSet::new();
+    for s in symbols {
+        if let Ok(norm) = normalize_a_share_symbol(&s) {
+            if seen.insert(norm.clone()) {
+                unique.push(norm);
+                if unique.len() >= 20 {
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut out = HashMap::new();
+    let mut to_fetch = Vec::new();
+    {
+        let state = app.state::<AppState>();
+        let rt = state.market_runtime.lock().map_err(|e| e.to_string())?;
+        let ttl = intraday_cache_ttl();
+        for sym in &unique {
+            let fresh = rt
+                .intraday_fetched_at
+                .get(sym)
+                .map(|t| t.elapsed() < ttl)
+                .unwrap_or(false);
+            if fresh {
+                if let Some(hit) = rt.intraday.get(sym) {
+                    out.insert(sym.clone(), hit.clone());
+                    continue;
+                }
+            }
+            if to_fetch.len() < 12 {
+                to_fetch.push(sym.clone());
+            } else if let Some(stale) = rt.intraday.get(sym) {
+                out.insert(sym.clone(), stale.clone());
+            }
+        }
+    }
+
+    for sym in to_fetch {
+        if let Ok(series) = fetch_stock_intraday(app, &sym, false).await {
+            if !series.points.is_empty() {
+                out.insert(sym, series);
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn build_market_snapshot(app: &AppHandle) -> Result<MarketSnapshot, String> {
     let state = app.state::<AppState>();
     let (watchlist, alerts, alert_logs, config) = {
@@ -845,11 +1292,23 @@ pub async fn refresh_market_now(app: &AppHandle) -> Result<MarketSnapshot, Strin
     let _refresh_permit = state.market_refresh_lock.lock().await;
     let (symbols, client, runtime) = {
         let guard = state.storage.lock().map_err(|e| e.to_string())?;
-        let syms: Vec<String> = guard
-            .list_watchlist()?
-            .into_iter()
-            .map(|w| w.symbol)
-            .collect();
+        let mut seen = HashSet::new();
+        let mut syms: Vec<String> = Vec::new();
+        // Poll visible watchlist stocks AND any hidden/alert-only stock that still has an enabled alert.
+        if let Ok(list) = guard.list_watchlist() {
+            for w in list {
+                if !w.hidden && seen.insert(w.symbol.clone()) {
+                    syms.push(w.symbol);
+                }
+            }
+        }
+        if let Ok(alerts) = guard.list_price_alerts() {
+            for a in alerts {
+                if a.enabled && seen.insert(a.symbol.clone()) {
+                    syms.push(a.symbol);
+                }
+            }
+        }
         (
             syms,
             state.http_client.clone(),
@@ -865,11 +1324,16 @@ pub async fn refresh_market_now(app: &AppHandle) -> Result<MarketSnapshot, Strin
         Ok((quotes, used_source)) => {
             let now_iso = Utc::now().to_rfc3339();
             let now_utc = Utc::now();
+            let in_trading_window = is_a_share_trading_time_at(now_utc);
             {
                 if let Ok(mut rt) = runtime.lock() {
-                    rt.quotes.clear();
+                    let active_set: HashSet<&str> = symbols.iter().map(|s| s.as_str()).collect();
+                    rt.quotes.retain(|sym, _| active_set.contains(sym.as_str()));
                     for q in &quotes {
                         rt.quotes.insert(q.symbol.clone(), q.clone());
+                        if in_trading_window {
+                            record_session_tick(&mut rt, q, now_utc);
+                        }
                     }
                     rt.active_source = Some(used_source);
                     rt.last_refresh_at = Some(now_iso.clone());
@@ -985,8 +1449,8 @@ pub async fn refresh_market_now(app: &AppHandle) -> Result<MarketSnapshot, Strin
 }
 
 /// Spawns the lightweight background A-share quote monitor.
-/// Sleeps with zero network traffic when idle (empty list, manual mode, off-hours,
-/// or hub hidden with no active alerts).
+/// Sleeps with zero network traffic when idle (no visible stocks and no enabled alerts,
+/// manual mode, off-hours, or hub hidden with no active alerts).
 pub fn spawn_market_monitor(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut last_tick = Instant::now() - Duration::from_secs(600);
@@ -998,15 +1462,15 @@ pub fn spawn_market_monitor(app: AppHandle) {
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
 
-            let (interval_secs, trading_only, has_stocks, has_enabled_alerts) = {
+            let (interval_secs, trading_only, has_visible_stocks, has_enabled_alerts) = {
                 let state = app.state::<AppState>();
                 let Ok(guard) = state.storage.lock() else {
                     continue;
                 };
                 let cfg = guard.load_config().market;
-                let has_stocks = guard
+                let has_visible_stocks = guard
                     .list_watchlist()
-                    .map(|v| !v.is_empty())
+                    .map(|v| v.iter().any(|w| !w.hidden))
                     .unwrap_or(false);
                 let has_enabled_alerts = guard
                     .list_price_alerts()
@@ -1015,12 +1479,12 @@ pub fn spawn_market_monitor(app: AppHandle) {
                 (
                     cfg.refresh_interval_secs,
                     cfg.trading_hours_only,
-                    has_stocks,
+                    has_visible_stocks,
                     has_enabled_alerts,
                 )
             };
 
-            if !has_stocks || interval_secs == 0 {
+            if (!has_visible_stocks && !has_enabled_alerts) || interval_secs == 0 {
                 continue;
             }
             if trading_only && !is_a_share_trading_time() {
@@ -1257,5 +1721,79 @@ mod tests {
             &q,
             now
         ));
+    }
+
+    #[test]
+    fn parse_tencent_intraday_formats_and_avg_guard() {
+        // Individual stock (lots * 100 -> shares)
+        let stock_json = r#"{
+            "code": 0,
+            "data": {
+                "sh600519": {
+                    "data": {
+                        "date": "20261230",
+                        "data": [
+                            "0930 1518.00 100 15180000.00",
+                            "0931 1522.00 200 30400000.00",
+                            "0931 1524.00 250 38010000.00"
+                        ]
+                    },
+                    "qt": {
+                        "sh600519": ["1", "贵州茅台", "600519", "1524.00", "1515.00"]
+                    }
+                }
+            }
+        }"#;
+        let parsed = parse_tencent_intraday(stock_json, "sh600519", 0.0, "2026-12-30T06:00:00Z").unwrap();
+        assert_eq!(parsed.trade_date, "2026-12-30");
+        assert_eq!(parsed.prev_close, 1515.0);
+        assert_eq!(parsed.source, "tencent");
+        assert_eq!(parsed.points.len(), 2); // deduplicated 09:31
+        assert_eq!(parsed.points[0].time, "09:30");
+        assert_eq!(parsed.points[0].avg_price, Some(1518.0));
+        assert_eq!(parsed.points[1].price, 1524.0);
+        assert_eq!(parsed.points[1].avg_price, Some(1520.4));
+
+        // Index returns None for avg_price even when cum_vol/amt present
+        let idx_json = r#"{
+            "code": 0,
+            "data": {
+                "sh000001": {
+                    "data": {
+                        "date": "20261230",
+                        "data": ["0930 3380.00 10000 500000000.00"]
+                    },
+                    "qt": {
+                        "sh000001": ["1", "上证指数", "000001", "3380.00", "3365.00"]
+                    }
+                }
+            }
+        }"#;
+        let idx_parsed = parse_tencent_intraday(idx_json, "sh000001", 3369.18, "2026-12-30T06:00:00Z").unwrap();
+        assert_eq!(idx_parsed.prev_close, 3369.18);
+        assert_eq!(idx_parsed.points[0].avg_price, None);
+    }
+
+    #[test]
+    fn parse_eastmoney_intraday_sample() {
+        let em_json = r#"{
+            "data": {
+                "preClose": 268.3,
+                "trends": [
+                    "2026-12-30 09:30,267.00,267.50,268.00,266.80,1200,32000000.0,267.25",
+                    "2026-12-30 13:00,266.00,264.15,266.20,263.80,5000,132500000.0,265.10"
+                ]
+            }
+        }"#;
+        let parsed = parse_eastmoney_intraday(em_json, "sz300750", 0.0, "2026-12-30T06:00:00Z").unwrap();
+        assert_eq!(parsed.trade_date, "2026-12-30");
+        assert_eq!(parsed.prev_close, 268.3);
+        assert_eq!(parsed.source, "eastmoney");
+        assert_eq!(parsed.points.len(), 2);
+        assert_eq!(parsed.points[0].time, "09:30");
+        assert_eq!(parsed.points[0].price, 267.5);
+        assert_eq!(parsed.points[0].avg_price, Some(267.25));
+        assert_eq!(parsed.points[1].time, "13:00");
+        assert_eq!(parsed.points[1].price, 264.15);
     }
 }

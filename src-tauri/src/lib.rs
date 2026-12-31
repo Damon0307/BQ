@@ -149,12 +149,13 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("BQ 便携便签 v1.0.1")
+        .tooltip("BQ 便携便签 v1.0.2")
         .on_menu_event(|app_handle, event| {
             let id = event.id.as_ref().to_string();
             if id == "quit" {
                 let app = app_handle.clone();
                 tauri::async_runtime::spawn_blocking(move || {
+                    app.state::<AppState>().keep_awake.set_enabled(false);
                     let _ = capture_and_flush_hub_state(&app);
                     app.exit(0);
                 });
@@ -263,6 +264,7 @@ pub fn run() {
         hub_geom_tx,
         last_hub_state,
         clipboard_cfg,
+        keep_awake: Arc::new(win32::KeepAwakeController::new(init_cfg.prevent_sleep)),
         http_client: market::build_http_client(),
         market_runtime: Arc::new(Mutex::new(market::MarketRuntimeState::default())),
         market_refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -389,6 +391,10 @@ pub fn run() {
             commands::search_a_shares,
             commands::add_watch_stock,
             commands::remove_watch_stock,
+            commands::set_watch_stock_hidden,
+            commands::cleanup_inactive_hidden_stocks,
+            commands::get_stock_intraday,
+            commands::get_market_intraday_batch,
             commands::toggle_pin_watch_stock,
             commands::upsert_price_alert,
             commands::delete_price_alert,

@@ -138,6 +138,7 @@ export interface AppConfig {
   workspaces: string[];
   active_workspace: string;
   break_reminder_enabled?: boolean;
+  prevent_sleep?: boolean;
   auto_start: boolean;
   clipboard_monitor_enabled: boolean;
   clipboard_max_items: number;
@@ -179,6 +180,7 @@ export type MarketSortMode =
   | "change_pct_asc"
   | "turnover_desc"
   | "turnover_asc";
+export type MarketChartScaleMode = "auto" | "symmetric" | "limit";
 export type PriceAlertCondition =
   | "price_gte"
   | "price_lte"
@@ -192,14 +194,31 @@ export interface MarketConfig {
   trading_hours_only: boolean;
   color_scheme: MarketColorScheme | string;
   sort_mode?: MarketSortMode | string;
+  chart_scale_mode?: MarketChartScaleMode | string;
 }
 
 export interface WatchStock {
   symbol: string;
   name: string;
   pinned: boolean;
+  hidden?: boolean;
   sort_order: number;
   created_at: string;
+}
+
+export interface IntradayPoint {
+  time: string;
+  price: number;
+  avg_price?: number | null;
+}
+
+export interface StockIntraday {
+  symbol: string;
+  prev_close: number;
+  trade_date: string;
+  points: IntradayPoint[];
+  source: string;
+  fetched_at: string;
 }
 
 export interface StockQuote {

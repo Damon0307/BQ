@@ -5,6 +5,7 @@ import {
   BackupInfo,
   ClipboardItem,
   HubWindowState,
+  IntradayPoint,
   MarketConfig,
   MarketSnapshot,
   Note,
@@ -18,6 +19,7 @@ import {
   Reminder,
   ScreenCaptureResult,
   SkinId,
+  StockIntraday,
   StockQuote,
   StockSearchResult,
   TodoItem,
@@ -99,7 +101,56 @@ const DEFAULT_MARKET_CONFIG: MarketConfig = {
   trading_hours_only: true,
   color_scheme: "soft-cn",
   sort_mode: "default",
+  chart_scale_mode: "auto",
 };
+
+function buildMockStockIntraday(q: StockQuote): StockIntraday {
+  const isIndex =
+    q.symbol.toLowerCase().startsWith("sh000") ||
+    q.symbol.toLowerCase().startsWith("sz399");
+  let seed = 0;
+  for (let i = 0; i < q.symbol.length; i++) {
+    seed = (seed * 31 + q.symbol.charCodeAt(i)) >>> 0;
+  }
+  const open = q.open > 0 ? q.open : q.prev_close;
+  const target = q.price > 0 ? q.price : q.prev_close;
+  const high = Math.max(q.high, open, target);
+  const low = Math.min(q.low > 0 ? q.low : Math.min(open, target), open, target);
+  const amp = Math.max(high - low, q.prev_close * 0.004, 0.05);
+  const count = 180;
+  const points: IntradayPoint[] = [];
+  let sumPrice = 0;
+
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    const totalMins = i <= 120 ? 9 * 60 + 30 + i : 13 * 60 + (i - 121);
+    const hh = String(Math.floor(totalMins / 60)).padStart(2, "0");
+    const mm = String(totalMins % 60).padStart(2, "0");
+    const base = open + (target - open) * t;
+    const wave1 = Math.sin(t * Math.PI * (2.5 + (seed % 3)) + (seed % 7)) * amp * 0.32;
+    const wave2 = Math.sin(t * Math.PI * (8 + (seed % 5)) + (seed % 11)) * amp * 0.14;
+    const envelope = Math.sin(t * Math.PI);
+    let price = base + (wave1 + wave2) * envelope;
+    if (i === 0) price = open;
+    if (i === count - 1) price = target;
+    price = Math.max(low, Math.min(high, Number(price.toFixed(2))));
+    sumPrice += price;
+    points.push({
+      time: `${hh}:${mm}`,
+      price,
+      avg_price: isIndex ? null : Number((sumPrice / (i + 1)).toFixed(2)),
+    });
+  }
+
+  return {
+    symbol: q.symbol,
+    prev_close: q.prev_close,
+    trade_date: new Date().toISOString().slice(0, 10),
+    points,
+    source: "tencent",
+    fetched_at: new Date().toISOString(),
+  };
+}
 
 const MOCK_POPULAR_A_SHARES: StockSearchResult[] = [
   { symbol: "sh000001", code: "000001", name: "上证指数", market: "沪" },
@@ -122,9 +173,9 @@ function seedMockMarket(st: MockState) {
   }
   if (!st.watchlist) {
     st.watchlist = [
-      { symbol: "sh000001", name: "上证指数", pinned: true, sort_order: 1, created_at: now },
-      { symbol: "sh600519", name: "贵州茅台", pinned: false, sort_order: 2, created_at: now },
-      { symbol: "sz300750", name: "宁德时代", pinned: false, sort_order: 3, created_at: now },
+      { symbol: "sh000001", name: "上证指数", pinned: true, hidden: false, sort_order: 1, created_at: now },
+      { symbol: "sh600519", name: "贵州茅台", pinned: false, hidden: false, sort_order: 2, created_at: now },
+      { symbol: "sz300750", name: "宁德时代", pinned: false, hidden: false, sort_order: 3, created_at: now },
     ];
   }
   if (!st.quotes) {
@@ -432,6 +483,7 @@ function createInitialMockState(): MockState {
       show_lunar_calendar: true,
       workspaces: ["默认", "工作", "生活", "灵感"],
       active_workspace: "全部",
+      prevent_sleep: false,
       auto_start: false,
       clipboard_monitor_enabled: true,
       clipboard_max_items: 100,
@@ -1129,8 +1181,17 @@ export const api = {
     const now = new Date().toISOString();
     const mode = st.config.market?.source_mode || "auto";
     const usedSource = mode === "auto" ? "tencent" : mode;
+    const enabledAlertSymbols = new Set(
+      (st.priceAlerts || []).filter((a) => a.enabled).map((a) => a.symbol)
+    );
+    const activeSymbols = new Set(
+      (st.watchlist || [])
+        .filter((w) => !w.hidden || enabledAlertSymbols.has(w.symbol))
+        .map((w) => w.symbol)
+    );
 
     const updatedQuotes = (st.quotes || []).map((q) => {
+      if (!activeSymbols.has(q.symbol)) return q;
       const drift = (Math.random() - 0.48) * q.prev_close * 0.008;
       const nextPrice = Math.max(0.01, Number((q.price + drift).toFixed(2)));
       const change = Number((nextPrice - q.prev_close).toFixed(2));
@@ -1150,7 +1211,7 @@ export const api = {
     st.activeSource = usedSource;
     st.lastMarketRefreshAt = now;
 
-    // Evaluate enabled price alerts in preview mode
+    // Evaluate enabled price alerts in preview mode (including hidden stocks with enabled alerts)
     const qMap = new Map(updatedQuotes.map((q) => [q.symbol, q]));
     st.priceAlerts = (st.priceAlerts || []).map((alert) => {
       if (!alert.enabled) return alert;
@@ -1253,7 +1314,13 @@ export const api = {
     const st = loadMock();
     seedMockMarket(st);
     const existing = (st.watchlist || []).find((w) => w.symbol === sym);
-    if (existing) return { ...existing };
+    if (existing) {
+      if (existing.hidden) {
+        existing.hidden = false;
+        saveMock(st);
+      }
+      return { ...existing };
+    }
     const known = MOCK_POPULAR_A_SHARES.find((s) => s.symbol === sym);
     const displayName = name?.trim() || known?.name || `A股 ${sym.slice(2)}`;
     const now = new Date().toISOString();
@@ -1261,6 +1328,7 @@ export const api = {
       symbol: sym,
       name: displayName,
       pinned: false,
+      hidden: false,
       sort_order: (st.watchlist?.length || 0) + 1,
       created_at: now,
     };
@@ -1305,6 +1373,77 @@ export const api = {
     st.quotes = (st.quotes || []).filter((q) => q.symbol !== symbol);
     st.priceAlerts = (st.priceAlerts || []).filter((a) => a.symbol !== symbol);
     saveMock(st);
+  },
+
+  async setWatchStockHidden(symbol: string, hidden: boolean): Promise<WatchStock> {
+    if (isTauriRuntime()) {
+      return invoke<WatchStock>("set_watch_stock_hidden", { symbol, hidden });
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    const target = (st.watchlist || []).find((w) => w.symbol === symbol);
+    if (!target) throw new Error("未找到关注标的");
+    target.hidden = hidden;
+    saveMock(st);
+    return { ...target };
+  },
+
+  async cleanupInactiveHiddenStocks(): Promise<string[]> {
+    if (isTauriRuntime()) {
+      return invoke<string[]>("cleanup_inactive_hidden_stocks");
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    const enabledSymbols = new Set(
+      (st.priceAlerts || []).filter((a) => a.enabled).map((a) => a.symbol)
+    );
+    const toRemove = (st.watchlist || [])
+      .filter((w) => w.hidden && !enabledSymbols.has(w.symbol))
+      .map((w) => w.symbol);
+    const removeSet = new Set(toRemove);
+    st.watchlist = (st.watchlist || []).filter((w) => !removeSet.has(w.symbol));
+    st.quotes = (st.quotes || []).filter((q) => !removeSet.has(q.symbol));
+    const remainingSymbols = new Set((st.watchlist || []).map((w) => w.symbol));
+    st.priceAlerts = (st.priceAlerts || []).filter(
+      (a) => !removeSet.has(a.symbol) && (a.enabled || remainingSymbols.has(a.symbol))
+    );
+    saveMock(st);
+    return toRemove;
+  },
+
+  async getStockIntraday(symbol: string, force = false): Promise<StockIntraday> {
+    if (isTauriRuntime()) {
+      return invoke<StockIntraday>("get_stock_intraday", { symbol, force });
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    const q = (st.quotes || []).find((item) => item.symbol === symbol);
+    if (!q) {
+      return {
+        symbol,
+        prev_close: 0,
+        trade_date: "",
+        points: [],
+        source: "empty",
+        fetched_at: new Date().toISOString(),
+      };
+    }
+    return buildMockStockIntraday(q);
+  },
+
+  async getMarketIntradayBatch(symbols: string[]): Promise<Record<string, StockIntraday>> {
+    if (isTauriRuntime()) {
+      return invoke<Record<string, StockIntraday>>("get_market_intraday_batch", { symbols });
+    }
+    const st = loadMock();
+    seedMockMarket(st);
+    const out: Record<string, StockIntraday> = {};
+    const qMap = new Map((st.quotes || []).map((q) => [q.symbol, q]));
+    for (const sym of symbols.slice(0, 20)) {
+      const q = qMap.get(sym);
+      if (q) out[sym] = buildMockStockIntraday(q);
+    }
+    return out;
   },
 
   async togglePinWatchStock(symbol: string): Promise<WatchStock> {

@@ -1,7 +1,7 @@
 use crate::models::{
     AppConfig, BackupInfo, ClipboardItem, HubWindowState, MarketSnapshot, Note, NoteRevision,
     NoteUpdatePayload, PriceAlert, PriceAlertPayload, QuoteSourceHealth, RecoveryDraft, Reminder,
-    ScreenCaptureResult, SkinId, StockSearchResult, TodoItem, WatchStock,
+    ScreenCaptureResult, SkinId, StockIntraday, StockSearchResult, TodoItem, WatchStock,
 };
 use crate::portable::set_windows_autostart;
 use crate::win32::set_click_through;
@@ -706,6 +706,9 @@ pub async fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig,
         if saved.break_reminder_enabled != prev.break_reminder_enabled {
             crate::reminder::configure_break(&app, saved.break_reminder_enabled);
         }
+        if saved.prevent_sleep != prev.prevent_sleep {
+            state.keep_awake.set_enabled(saved.prevent_sleep);
+        }
         if saved.auto_start != prev.auto_start {
             let _ = set_windows_autostart(saved.auto_start);
         }
@@ -935,6 +938,9 @@ pub async fn remove_watch_stock(app: AppHandle, symbol: String) -> Result<(), St
         }
         if let Ok(mut rt) = state.market_runtime.lock() {
             rt.quotes.remove(&symbol);
+            rt.intraday.remove(&symbol);
+            rt.intraday_fetched_at.remove(&symbol);
+            rt.session_ticks.remove(&symbol);
         }
         if let Ok(snap) = crate::market::build_market_snapshot(&app) {
             let _ = app.emit("bq://market-updated", &snap);
@@ -942,6 +948,69 @@ pub async fn remove_watch_stock(app: AppHandle, symbol: String) -> Result<(), St
         Ok(())
     })
     .await
+}
+
+#[tauri::command]
+pub async fn set_watch_stock_hidden(
+    app: AppHandle,
+    symbol: String,
+    hidden: bool,
+) -> Result<WatchStock, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let updated = {
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.set_watch_stock_hidden(&symbol, hidden)?
+        };
+        if let Ok(snap) = crate::market::build_market_snapshot(&app) {
+            let _ = app.emit("bq://market-updated", &snap);
+        }
+        Ok(updated)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cleanup_inactive_hidden_stocks(app: AppHandle) -> Result<Vec<String>, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let removed = {
+            let guard = state.storage.lock().map_err(|e| e.to_string())?;
+            guard.cleanup_inactive_hidden_stocks()?
+        };
+        if !removed.is_empty() {
+            if let Ok(mut rt) = state.market_runtime.lock() {
+                for sym in &removed {
+                    rt.quotes.remove(sym);
+                    rt.intraday.remove(sym);
+                    rt.intraday_fetched_at.remove(sym);
+                    rt.session_ticks.remove(sym);
+                }
+            }
+        }
+        if let Ok(snap) = crate::market::build_market_snapshot(&app) {
+            let _ = app.emit("bq://market-updated", &snap);
+        }
+        Ok(removed)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_stock_intraday(
+    app: AppHandle,
+    symbol: String,
+    force: Option<bool>,
+) -> Result<StockIntraday, String> {
+    crate::market::fetch_stock_intraday(&app, &symbol, force.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn get_market_intraday_batch(
+    app: AppHandle,
+    symbols: Vec<String>,
+) -> Result<std::collections::HashMap<String, StockIntraday>, String> {
+    crate::market::fetch_market_intraday_batch(&app, symbols).await
 }
 
 #[tauri::command]
@@ -1181,7 +1250,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(count, 75, "Expected 75 Tauri commands, found {count}");
+        assert_eq!(count, 79, "Expected 79 Tauri commands, found {count}");
     }
 }
 
