@@ -10,13 +10,11 @@ import {
   Eye,
   EyeOff,
   FilePlus2,
-  Monitor,
   Pin,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
-  Sun,
   Trash2,
   X,
 } from "lucide-react";
@@ -54,8 +52,6 @@ import { ExpandedIntradayChart, MiniIntradaySparkline } from "./IntradayChart";
 interface MarketWatchViewProps {
   snapshot: MarketSnapshot | null;
   isDarkTheme?: boolean;
-  preventSleep?: boolean;
-  onTogglePreventSleep?: (next: boolean) => Promise<void>;
   onSnapshotChange: (snap: MarketSnapshot) => void;
   onUpdateMarketConfig: (patch: Partial<MarketConfig>) => Promise<void>;
   onCreatedNote?: (note: Note) => void;
@@ -147,8 +143,6 @@ function buildQuoteTooltip(q?: StockQuote): string {
 export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   snapshot,
   isDarkTheme = false,
-  preventSleep = false,
-  onTogglePreventSleep,
   onSnapshotChange,
   onUpdateMarketConfig,
   onCreatedNote,
@@ -164,7 +158,6 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
   const [showHiddenPanel, setShowHiddenPanel] = useState(false);
   const [cleaningHidden, setCleaningHidden] = useState(false);
-  const [togglingSleep, setTogglingSleep] = useState(false);
 
   // Intraday chart state
   const [intradayMap, setIntradayMap] = useState<Record<string, StockIntraday>>({});
@@ -402,16 +395,6 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
   const handleChangeChartScaleMode = (next: MarketChartScaleMode) => {
     setChartScaleMode(next);
     void onUpdateMarketConfig({ chart_scale_mode: next });
-  };
-
-  const handleToggleSleepClick = async () => {
-    if (!onTogglePreventSleep || togglingSleep) return;
-    setTogglingSleep(true);
-    try {
-      await onTogglePreventSleep(!preventSleep);
-    } finally {
-      setTogglingSleep(false);
-    }
   };
 
   const reloadSnapshot = async () => {
@@ -852,7 +835,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
         </div>
       </div>
 
-      {/* Row 2: Compact Utility, Sort, Hidden Alerts & Prevent Sleep Bar */}
+      {/* Row 2: Compact Utility, Sort & Hidden Alerts Bar */}
       <div
         className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs"
         style={{
@@ -891,7 +874,7 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
           </div>
         </div>
 
-        {/* Utility Controls: Background Hidden Panel, Keep Awake, Interval, Trading Hours, Color Mode */}
+        {/* Utility Controls: Background Hidden Panel, Interval, Trading Hours, Color Mode */}
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -926,27 +909,6 @@ export const MarketWatchView: React.FC<MarketWatchViewProps> = ({
               </span>
             )}
           </button>
-
-          {onTogglePreventSleep && (
-            <button
-              type="button"
-              data-bq-prevent-sleep-toggle="true"
-              disabled={togglingSleep}
-              aria-pressed={preventSleep}
-              onClick={() => void handleToggleSleepClick()}
-              className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition hover:bg-black/5 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-              style={{
-                borderColor: preventSleep ? "var(--bq-accent)" : "var(--bq-border)",
-                background: preventSleep ? "var(--bq-accent-soft)" : "var(--bq-bg)",
-                color: preventSleep ? "var(--bq-accent)" : "var(--bq-text)",
-                fontWeight: preventSleep ? 600 : 400,
-              }}
-              title="开启后阻止 Windows 自动息屏与休眠（适合盯盘常亮，退出 BQ 后自动恢复）"
-            >
-              {preventSleep ? <Sun size={11} /> : <Monitor size={11} />}
-              <span>{preventSleep ? "防休眠·开" : "防休眠"}</span>
-            </button>
-          )}
 
           <select
             value={cfg.refresh_interval_secs}

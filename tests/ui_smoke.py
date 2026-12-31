@@ -20,6 +20,7 @@ with sync_playwright() as p:
   page.wait_for_timeout(220)
   print("market",w,page.evaluate("""()=>{const main=document.querySelector("main");return [main.clientWidth,main.scrollWidth,main.innerText.slice(0,115),[...main.querySelectorAll('button,select')].filter(el=>el.getBoundingClientRect().x<main.getBoundingClientRect().x).length]}"""))
   assert not page.get_by_text('测试连通性').count()
+  assert not page.locator('[data-bq-prevent-sleep-toggle="true"]').count()
   assert page.evaluate('()=>document.querySelector("main").scrollWidth<=document.querySelector("main").clientWidth+1')
  note=page.evaluate("()=>JSON.parse(localStorage.bq_portable_preview_v1).notes[0]")
  page.goto(url+"note/"+note['id'])
@@ -96,6 +97,7 @@ with sync_playwright() as p:
  page.locator('.bq-hub:not([data-phase=""])').wait_for()
  page.get_by_role("checkbox",name="节气点缀").check()
  page.locator('.bq-hub > .bq-extra text').wait_for()
+ assert page.locator('[data-bq-settings-prevent-sleep="true"]').count() == 1
  print("PASS: custom themes, intensity, four seasons, time and solar term")
  page.goto(url+"note/"+note['id'])
  page.locator('img').first.click()
@@ -138,6 +140,8 @@ with sync_playwright() as p:
  page.evaluate("""()=>{window.origSet=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='bq_memos')throw Error('模拟磁盘只读');return window.origSet.call(this,k,v)}}""")
  page.get_by_placeholder("为什么关注它？").fill("测试买入逻辑")
  page.get_by_text("保存失败，请重试",exact=False).first.wait_for()
+ assert page.locator("aside button").filter(has_text="导入备份").count() == 0
+ page.locator('aside button[data-bq-portable-toggle="true"]').click()
  page.locator("aside button").filter(has_text="导入备份").first.click()
  page.locator("dialog[open]").filter(has_text="有盯盘备注未保存").wait_for()
  page.locator("dialog[open] button").filter(has_text="关闭").first.click()

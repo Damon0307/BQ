@@ -8,6 +8,8 @@ import {
   CalendarDays,
   Camera,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Clipboard,
   Compass,
   Download,
@@ -183,6 +185,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
   const [creatingNote, setCreatingNote] = useState(false);
   const [fontSizeDraft, setFontSizeDraft] = useState(16);
   const [sealDraft, setSealDraft] = useState("钉");
+  const [portableExpanded, setPortableExpanded] = useState(false);
   const [toast, setToast] = useState<string>("");
 
   const configRef = useRef<AppConfig | null>(null);
@@ -693,7 +696,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
-          <VermilionSeal char={sealChar} title="BQ 便携便签 v1.0.2" />
+          <VermilionSeal char={sealChar} title="BQ 便携便签 v1.0.3" />
           <div>
             <div className="flex items-center gap-2.5">
               <span
@@ -719,7 +722,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <div className="mt-1 text-xs opacity-65">
               {(config?.show_lunar_calendar ?? true)
                 ? lunar.poeticHint
-                : "v1.0.2 绿色便携 · 独立 Markdown + SQLite 索引"}
+                : "v1.0.3 绿色便携 · 独立 Markdown + SQLite 索引"}
             </div>
           </div>
         </div>
@@ -1027,36 +1030,56 @@ export const HubWindow: React.FC<HubWindowProps> = ({
           </nav>
 
           <div
-            className="space-y-2 rounded-xl border p-3 text-xs"
+            className="mt-2 rounded-xl border text-xs"
             style={{ borderColor: "var(--bq-border)" }}
           >
-            <div className="flex items-center justify-between font-semibold opacity-85">
+            <button
+              type="button"
+              data-bq-portable-toggle="true"
+              aria-expanded={portableExpanded}
+              onClick={() => setPortableExpanded((v) => !v)}
+              title={portableExpanded ? "收起便携目录与备份操作" : "展开查看便携目录与备份/导入"}
+              className="flex w-full items-center justify-between rounded-xl px-3 py-2 font-semibold opacity-85 transition hover:bg-black/5 hover:opacity-100 cursor-pointer"
+            >
               <span className="flex items-center gap-1.5">
                 <FolderOpen size={13} />
                 便携目录
               </span>
-              <button
-                type="button"
-                onClick={() => void handleOpenPortableDir()}
-                title="在资源管理器中打开 ./data 目录"
-                className="rounded p-1 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer"
-              >
-                <ExternalLink size={12} />
-              </button>
-            </div>
-            <div className="truncate font-mono text-[11px] opacity-70" title={config?.portable_dir}>
-              {config?.portable_dir || "./data"}
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleCreateBackup()}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-medium transition hover:bg-black/10 cursor-pointer"
-              style={{ borderColor: "var(--bq-border)" }}
-            >
-              <Download size={12} />
-              立即备份 (.zip)
+              {portableExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </button>
-            <BackupImport refresh={async () => { imported(n=>n+1); await refreshAll(); }}/>
+            {portableExpanded && (
+              <div
+                className="space-y-2 border-t px-3 pb-3 pt-2.5"
+                style={{ borderColor: "var(--bq-border)" }}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <div
+                    className="min-w-0 flex-1 truncate font-mono text-[11px] opacity-70"
+                    title={config?.portable_dir}
+                  >
+                    {config?.portable_dir || "./data"}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenPortableDir()}
+                    title="在资源管理器中打开 ./data 目录"
+                    className="shrink-0 rounded p-1 opacity-75 hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                  >
+                    <ExternalLink size={12} />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateBackup()}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-medium transition hover:bg-black/10 cursor-pointer"
+                  style={{ borderColor: "var(--bq-border)" }}
+                >
+                  <Download size={12} />
+                  立即备份 (.zip)
+                </button>
+                <BackupImport refresh={async () => { imported(n=>n+1); await refreshAll(); }}/>
+              </div>
+            )}
           </div>
         </aside>
 
@@ -1427,10 +1450,6 @@ export const HubWindow: React.FC<HubWindowProps> = ({
             <MarketWatchView key={importEpoch}
               snapshot={marketSnapshot}
               isDarkTheme={activeSkin === "midnight-dark"||activeSkin==="changan"||view.phase==="夜晚"}
-              preventSleep={Boolean(config?.prevent_sleep)}
-              onTogglePreventSleep={async (next) => {
-                await handleUpdateConfig({ prevent_sleep: next });
-              }}
               onSnapshotChange={setMarketSnapshot}
               onUpdateMarketConfig={handleUpdateMarketConfig}
               onCreatedNote={(note) => {
@@ -1811,7 +1830,7 @@ export const HubWindow: React.FC<HubWindowProps> = ({
                 </label>
 
                 <label className="flex cursor-pointer items-center justify-between">
-                  <span>阻止屏幕休眠（防息屏，盯盘或阅读时保持屏幕常亮）</span>
+                  <span>阻止屏幕休眠（防息屏，开启后保持屏幕常亮，退出 BQ 后自动恢复）</span>
                   <input
                     type="checkbox"
                     data-bq-settings-prevent-sleep="true"
