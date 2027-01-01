@@ -149,7 +149,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("BQ 便携便签 v1.0.3")
+        .tooltip("BQ 便携便签 v1.0.4")
         .on_menu_event(|app_handle, event| {
             let id = event.id.as_ref().to_string();
             if id == "quit" {

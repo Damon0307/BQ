@@ -399,6 +399,9 @@ pub struct IntradayPoint {
     pub price: f64,
     #[serde(default)]
     pub avg_price: Option<f64>,
+    /// Per-minute trading volume in lots (手)
+    #[serde(default)]
+    pub volume: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

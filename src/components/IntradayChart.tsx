@@ -1,6 +1,14 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { buildIntradaySvgGeometry, MappedIntradayPoint } from "../lib/intradayChart";
+import {
+  buildIntradaySvgGeometry,
+  clientXToSvgX,
+  findNearestIntradayIndex,
+  formatAxisVolume,
+  MappedIntradayPoint,
+  VolumeBarDirection,
+} from "../lib/intradayChart";
+import { formatVolumeLots } from "../lib/marketUtils";
 import {
   MarketChartScaleMode,
   MarketColorScheme,
@@ -171,12 +179,30 @@ interface ExpandedIntradayChartProps {
   onRefresh?: () => void;
 }
 
-const CHART_W = 600;
-const CHART_H = 146;
+function getVolumeBarColor(
+  dir: VolumeBarDirection,
+  colorScheme: MarketColorScheme | string = "soft-cn",
+  isDarkTheme = false
+): string {
+  if (colorScheme === "mono" || dir === "flat") {
+    return isDarkTheme ? "#8e9aa8" : "#7c8996";
+  }
+  const upColor = isDarkTheme ? "#de827c" : "#b8443f";
+  const downColor = isDarkTheme ? "#6cbf9a" : "#287a59";
+  if (colorScheme === "soft-us") {
+    return dir === "up" ? downColor : upColor;
+  }
+  return dir === "up" ? upColor : downColor;
+}
+
+const DEFAULT_CHART_W = 600;
 const PAD_LEFT = 54;
 const PAD_RIGHT = 52;
-const PAD_TOP = 12;
-const PAD_BOTTOM = 22;
+const PAD_TOP = 10;
+const PRICE_H = 114;
+const VOL_GAP = 14;
+const VOL_H = 42;
+const TIME_AXIS_H = 20;
 
 export const ExpandedIntradayChart: React.FC<ExpandedIntradayChartProps> = ({
   symbol,
@@ -192,9 +218,33 @@ export const ExpandedIntradayChart: React.FC<ExpandedIntradayChartProps> = ({
   onRefresh,
 }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(DEFAULT_CHART_W);
+  const plotWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = plotWrapRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next >= 240) {
+        setContainerWidth((prev) => (Math.abs(prev - next) >= 1 ? next : prev));
+      }
+    };
+    syncWidth();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const svgW = Math.max(300, containerWidth);
   const points = series?.points ?? [];
   const effectivePrev =
     series && series.prev_close > 0 ? series.prev_close : fallbackPrevClose;
+
+  const priceBottom = PAD_TOP + PRICE_H;
+  const volTop = priceBottom + VOL_GAP;
+  const volBottom = volTop + VOL_H;
 
   const geo = useMemo(() => {
     if (points.length === 0) return null;
@@ -204,17 +254,21 @@ export const ExpandedIntradayChart: React.FC<ExpandedIntradayChartProps> = ({
       mode: scaleMode,
       symbol,
       compact: false,
-      width: CHART_W,
-      height: CHART_H,
+      width: svgW,
+      height: priceBottom,
       padLeft: PAD_LEFT,
       padRight: PAD_RIGHT,
       padTop: PAD_TOP,
-      padBottom: PAD_BOTTOM,
+      padBottom: 0,
     });
-  }, [points, effectivePrev, scaleMode, symbol]);
+  }, [points, effectivePrev, scaleMode, symbol, svgW, priceBottom]);
 
-  const usableW = CHART_W - PAD_LEFT - PAD_RIGHT;
-  const usableH = CHART_H - PAD_TOP - PAD_BOTTOM;
+  const hasVolume = Boolean(geo?.hasVolume);
+  const totalH = (hasVolume ? volBottom : priceBottom) + TIME_AXIS_H;
+  const usableW = Math.max(1, svgW - PAD_LEFT - PAD_RIGHT);
+  const usableH = PRICE_H;
+  const barW = Math.max(1.2, Math.min(3.2, (usableW / 240) * 0.72));
+
   const lastDelta =
     geo && geo.lastPoint && effectivePrev > 0
       ? geo.lastPoint.price - effectivePrev
@@ -230,20 +284,15 @@ export const ExpandedIntradayChart: React.FC<ExpandedIntradayChartProps> = ({
       ? geo.mappedPoints[hoverIdx]
       : geo?.lastPoint ?? null;
 
+  const activeDelta =
+    activePoint && effectivePrev > 0 ? activePoint.price - effectivePrev : lastDelta;
+  const activeColors = getStrokeColors(activeDelta, colorScheme, isDarkTheme);
+
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!geo || geo.mappedPoints.length === 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * CHART_W;
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    for (let i = 0; i < geo.mappedPoints.length; i++) {
-      const dist = Math.abs(geo.mappedPoints[i].x - relX);
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestIdx = i;
-      }
-    }
-    setHoverIdx(bestIdx);
+    const relX = clientXToSvgX(e.currentTarget, e.clientX, e.clientY, svgW);
+    const idx = findNearestIntradayIndex(geo.mappedPoints, relX);
+    setHoverIdx(idx);
   };
 
   const priceAlertsInRange = useMemo(() => {
@@ -265,6 +314,9 @@ export const ExpandedIntradayChart: React.FC<ExpandedIntradayChartProps> = ({
       ? ((activePoint.price - effectivePrev) / effectivePrev) * 100
       : null;
 
+  const middayX = PAD_LEFT + (120.5 / 240) * usableW;
+  const plotBottom = hasVolume ? volBottom : priceBottom;
+
   return (
     <div
       data-bq-intraday-chart={symbol}
@@ -282,11 +334,11 @@ export const ExpandedIntradayChart: React.FC<ExpandedIntradayChartProps> = ({
           {activePoint && (
             <>
               <span className="opacity-70">{activePoint.time}</span>
-              <span className="font-semibold" style={{ color: colors.stroke }}>
+              <span className="font-semibold" style={{ color: activeColors.stroke }}>
                 {activePoint.price.toFixed(2)}
               </span>
               {activePct !== null && (
-                <span style={{ color: colors.stroke }}>
+                <span style={{ color: activeColors.stroke }}>
                   ({activePct >= 0 ? "+" : ""}
                   {activePct.toFixed(2)}%)
                 </span>
@@ -294,6 +346,11 @@ export const ExpandedIntradayChart: React.FC<ExpandedIntradayChartProps> = ({
               {activePoint.avgPrice !== null && (
                 <span style={{ color: avgColor }}>
                   均 {activePoint.avgPrice.toFixed(2)}
+                </span>
+              )}
+              {activePoint.volume !== null && activePoint.volume > 0 && (
+                <span className="opacity-75">
+                  量 {formatVolumeLots(activePoint.volume)}
                 </span>
               )}
             </>
@@ -354,187 +411,245 @@ export const ExpandedIntradayChart: React.FC<ExpandedIntradayChartProps> = ({
         </div>
       </div>
 
-      {/* SVG Plot */}
-      {!geo ? (
-        <div className="flex h-[120px] items-center justify-center text-xs opacity-55">
-          {loading ? "正在加载分时数据..." : "暂无分时数据（可稍后点击右上角刷新重试）"}
-        </div>
-      ) : (
-        <svg
-          viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-          className="block h-[146px] w-full select-none"
-          onMouseMove={handleMouseMove}
-          onMouseLeave={() => setHoverIdx(null)}
-        >
-          <defs>
-            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={colors.stroke} stopOpacity={isDarkTheme ? 0.25 : 0.16} />
-              <stop offset="100%" stopColor={colors.stroke} stopOpacity={0.01} />
-            </linearGradient>
-          </defs>
+      {/* SVG Plot (1:1 width with host container so hover crosshair aligns pixel-for-pixel) */}
+      <div ref={plotWrapRef} className="w-full">
+        {!geo ? (
+          <div className="flex h-[120px] items-center justify-center text-xs opacity-55">
+            {loading ? "正在加载分时数据..." : "暂无分时数据（可稍后点击右上角刷新重试）"}
+          </div>
+        ) : (
+          <svg
+            viewBox={`0 0 ${svgW} ${totalH}`}
+            width="100%"
+            height={totalH}
+            className="block w-full select-none"
+            onMouseMove={handleMouseMove}
+            onMouseLeave={() => setHoverIdx(null)}
+          >
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={colors.stroke} stopOpacity={isDarkTheme ? 0.25 : 0.16} />
+                <stop offset="100%" stopColor={colors.stroke} stopOpacity={0.01} />
+              </linearGradient>
+            </defs>
 
-          {/* Horizontal Grid & Left/Right Axis Labels */}
-          {[0, 0.5, 1].map((t) => {
-            const y = PAD_TOP + t * usableH;
-            const val = geo.domain.yMax - t * (geo.domain.yMax - geo.domain.yMin);
-            const pctVal = effectivePrev > 0 ? ((val - effectivePrev) / effectivePrev) * 100 : 0;
-            return (
-              <g key={t}>
+            {/* Horizontal Grid & Left/Right Axis Labels */}
+            {[0, 0.5, 1].map((t) => {
+              const y = PAD_TOP + t * usableH;
+              const val = geo.domain.yMax - t * (geo.domain.yMax - geo.domain.yMin);
+              const pctVal = effectivePrev > 0 ? ((val - effectivePrev) / effectivePrev) * 100 : 0;
+              return (
+                <g key={t}>
+                  <line
+                    x1={PAD_LEFT}
+                    y1={y}
+                    x2={svgW - PAD_RIGHT}
+                    y2={y}
+                    stroke={gridColor}
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={PAD_LEFT - 6}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fontSize={10}
+                    fill={textMuted}
+                    fontFamily="ui-monospace, SFMono-Regular, monospace"
+                  >
+                    {formatPricePrec(val)}
+                  </text>
+                  {effectivePrev > 0 && (
+                    <text
+                      x={svgW - PAD_RIGHT + 6}
+                      y={y + 3.5}
+                      textAnchor="start"
+                      fontSize={10}
+                      fill={textMuted}
+                      fontFamily="ui-monospace, SFMono-Regular, monospace"
+                    >
+                      {pctVal >= 0 ? "+" : ""}
+                      {pctVal.toFixed(2)}%
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Midday Divider (11:30 / 13:00) */}
+            <line
+              x1={middayX}
+              y1={PAD_TOP}
+              x2={middayX}
+              y2={plotBottom}
+              stroke={gridColor}
+              strokeWidth={1}
+              strokeDasharray="3 3"
+            />
+
+            {/* Prev Close Dashed Reference Line */}
+            {geo.refY !== null && (
+              <line
+                x1={PAD_LEFT}
+                y1={geo.refY}
+                x2={svgW - PAD_RIGHT}
+                y2={geo.refY}
+                stroke={isDarkTheme ? "rgba(255,255,255,0.34)" : "rgba(0,0,0,0.28)"}
+                strokeWidth={1}
+                strokeDasharray="4 3"
+              />
+            )}
+
+            {/* Active Price Alerts Inside Y-Domain */}
+            {priceAlertsInRange.map((al) => (
+              <g key={al.id}>
                 <line
                   x1={PAD_LEFT}
-                  y1={y}
-                  x2={CHART_W - PAD_RIGHT}
-                  y2={y}
+                  y1={al.y}
+                  x2={svgW - PAD_RIGHT}
+                  y2={al.y}
+                  stroke="var(--bq-accent)"
+                  strokeOpacity={0.6}
+                  strokeWidth={1}
+                  strokeDasharray="2 3"
+                />
+                <text
+                  x={PAD_LEFT + 4}
+                  y={Math.max(PAD_TOP + 8, al.y - 3)}
+                  fontSize={9}
+                  fill="var(--bq-accent)"
+                  fontFamily="ui-monospace, SFMono-Regular, monospace"
+                >
+                  提醒 {al.label}
+                </text>
+              </g>
+            ))}
+
+            {/* Area Fill & Price Line */}
+            {geo.areaPath && <path d={geo.areaPath} fill={`url(#${gradId})`} />}
+            {geo.avgPath && (
+              <path
+                d={geo.avgPath}
+                fill="none"
+                stroke={avgColor}
+                strokeWidth={1.15}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                opacity={0.9}
+              />
+            )}
+            <path
+              d={geo.linePath}
+              fill="none"
+              stroke={colors.stroke}
+              strokeWidth={1.75}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+
+            {/* Bottom Volume Sub-panel */}
+            {hasVolume && (
+              <g data-bq-intraday-volume="true">
+                <line
+                  x1={PAD_LEFT}
+                  y1={volTop}
+                  x2={svgW - PAD_RIGHT}
+                  y2={volTop}
+                  stroke={gridColor}
+                  strokeWidth={1}
+                />
+                <line
+                  x1={PAD_LEFT}
+                  y1={volBottom}
+                  x2={svgW - PAD_RIGHT}
+                  y2={volBottom}
                   stroke={gridColor}
                   strokeWidth={1}
                 />
                 <text
                   x={PAD_LEFT - 6}
-                  y={y + 3.5}
+                  y={volTop + 8}
                   textAnchor="end"
-                  fontSize={10}
+                  fontSize={9}
                   fill={textMuted}
                   fontFamily="ui-monospace, SFMono-Regular, monospace"
                 >
-                  {formatPricePrec(val)}
+                  {formatAxisVolume(geo.maxVolume)}
                 </text>
-                {effectivePrev > 0 && (
-                  <text
-                    x={CHART_W - PAD_RIGHT + 6}
-                    y={y + 3.5}
-                    textAnchor="start"
-                    fontSize={10}
-                    fill={textMuted}
-                    fontFamily="ui-monospace, SFMono-Regular, monospace"
-                  >
-                    {pctVal >= 0 ? "+" : ""}
-                    {pctVal.toFixed(2)}%
-                  </text>
-                )}
+                <text
+                  x={PAD_LEFT - 6}
+                  y={volBottom - 1}
+                  textAnchor="end"
+                  fontSize={9}
+                  fill={textMuted}
+                  fontFamily="ui-monospace, SFMono-Regular, monospace"
+                >
+                  手
+                </text>
+                {geo.mappedPoints.map((pt, i) => {
+                  if (pt.volume === null || pt.volume <= 0) return null;
+                  const h = Math.max(1, (pt.volume / geo.maxVolume) * (VOL_H - 2));
+                  return (
+                    <rect
+                      key={`${pt.time}-${i}`}
+                      x={Number((pt.x - barW / 2).toFixed(2))}
+                      y={Number((volBottom - h).toFixed(2))}
+                      width={Number(barW.toFixed(2))}
+                      height={Number(h.toFixed(2))}
+                      rx={0.5}
+                      fill={getVolumeBarColor(pt.volumeDirection, colorScheme, isDarkTheme)}
+                      opacity={hoverIdx === i ? 1 : 0.72}
+                    />
+                  );
+                })}
               </g>
-            );
-          })}
+            )}
 
-          {/* Midday Divider (11:30 / 13:00) */}
-          <line
-            x1={PAD_LEFT + (120.5 / 240) * usableW}
-            y1={PAD_TOP}
-            x2={PAD_LEFT + (120.5 / 240) * usableW}
-            y2={PAD_TOP + usableH}
-            stroke={gridColor}
-            strokeWidth={1}
-            strokeDasharray="3 3"
-          />
-
-          {/* Time Axis Labels */}
-          {[
-            { label: "09:30", x: PAD_LEFT, anchor: "start" as const },
-            { label: "10:30", x: PAD_LEFT + (60 / 240) * usableW, anchor: "middle" as const },
-            {
-              label: "11:30/13:00",
-              x: PAD_LEFT + (120.5 / 240) * usableW,
-              anchor: "middle" as const,
-            },
-            { label: "14:00", x: PAD_LEFT + (181 / 240) * usableW, anchor: "middle" as const },
-            { label: "15:00", x: CHART_W - PAD_RIGHT, anchor: "end" as const },
-          ].map((tick) => (
-            <text
-              key={tick.label}
-              x={tick.x}
-              y={CHART_H - 5}
-              textAnchor={tick.anchor}
-              fontSize={9.5}
-              fill={textMuted}
-              fontFamily="ui-monospace, SFMono-Regular, monospace"
-            >
-              {tick.label}
-            </text>
-          ))}
-
-          {/* Prev Close Dashed Reference Line */}
-          {geo.refY !== null && (
-            <line
-              x1={PAD_LEFT}
-              y1={geo.refY}
-              x2={CHART_W - PAD_RIGHT}
-              y2={geo.refY}
-              stroke={isDarkTheme ? "rgba(255,255,255,0.34)" : "rgba(0,0,0,0.28)"}
-              strokeWidth={1}
-              strokeDasharray="4 3"
-            />
-          )}
-
-          {/* Active Price Alerts Inside Y-Domain */}
-          {priceAlertsInRange.map((al) => (
-            <g key={al.id}>
-              <line
-                x1={PAD_LEFT}
-                y1={al.y}
-                x2={CHART_W - PAD_RIGHT}
-                y2={al.y}
-                stroke="var(--bq-accent)"
-                strokeOpacity={0.6}
-                strokeWidth={1}
-                strokeDasharray="2 3"
-              />
+            {/* Time Axis Labels */}
+            {[
+              { label: "09:30", x: PAD_LEFT, anchor: "start" as const },
+              { label: "10:30", x: PAD_LEFT + (60 / 240) * usableW, anchor: "middle" as const },
+              { label: "11:30/13:00", x: middayX, anchor: "middle" as const },
+              { label: "14:00", x: PAD_LEFT + (181 / 240) * usableW, anchor: "middle" as const },
+              { label: "15:00", x: svgW - PAD_RIGHT, anchor: "end" as const },
+            ].map((tick) => (
               <text
-                x={PAD_LEFT + 4}
-                y={Math.max(PAD_TOP + 8, al.y - 3)}
-                fontSize={9}
-                fill="var(--bq-accent)"
+                key={tick.label}
+                x={tick.x}
+                y={totalH - 5}
+                textAnchor={tick.anchor}
+                fontSize={9.5}
+                fill={textMuted}
                 fontFamily="ui-monospace, SFMono-Regular, monospace"
               >
-                提醒 {al.label}
+                {tick.label}
               </text>
-            </g>
-          ))}
+            ))}
 
-          {/* Area Fill & Price Line */}
-          {geo.areaPath && <path d={geo.areaPath} fill={`url(#${gradId})`} />}
-          {geo.avgPath && (
-            <path
-              d={geo.avgPath}
-              fill="none"
-              stroke={avgColor}
-              strokeWidth={1.15}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              opacity={0.9}
-            />
-          )}
-          <path
-            d={geo.linePath}
-            fill="none"
-            stroke={colors.stroke}
-            strokeWidth={1.75}
-            strokeLinejoin="round"
-            strokeLinecap="round"
-          />
-
-          {/* Interactive Hover Crosshair */}
-          {hoverIdx !== null && geo.mappedPoints[hoverIdx] && (
-            <g pointerEvents="none">
-              <line
-                x1={geo.mappedPoints[hoverIdx].x}
-                y1={PAD_TOP}
-                x2={geo.mappedPoints[hoverIdx].x}
-                y2={PAD_TOP + usableH}
-                stroke={isDarkTheme ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.28)"}
-                strokeWidth={1}
-                strokeDasharray="2 2"
-              />
-              <circle
-                cx={geo.mappedPoints[hoverIdx].x}
-                cy={geo.mappedPoints[hoverIdx].y}
-                r={3.2}
-                fill={colors.stroke}
-                stroke={isDarkTheme ? "#1f2429" : "#ffffff"}
-                strokeWidth={1.2}
-              />
-            </g>
-          )}
-        </svg>
-      )}
+            {/* Interactive Hover Crosshair (spans price + volume sub-panel seamlessly) */}
+            {hoverIdx !== null && geo.mappedPoints[hoverIdx] && (
+              <g pointerEvents="none" data-bq-crosshair="true" data-bq-crosshair-x={geo.mappedPoints[hoverIdx].x}>
+                <line
+                  x1={geo.mappedPoints[hoverIdx].x}
+                  y1={PAD_TOP}
+                  x2={geo.mappedPoints[hoverIdx].x}
+                  y2={plotBottom}
+                  stroke={isDarkTheme ? "rgba(255,255,255,0.38)" : "rgba(0,0,0,0.32)"}
+                  strokeWidth={1}
+                  strokeDasharray="2 2"
+                />
+                <circle
+                  cx={geo.mappedPoints[hoverIdx].x}
+                  cy={geo.mappedPoints[hoverIdx].y}
+                  r={3.2}
+                  fill={activeColors.stroke}
+                  stroke={isDarkTheme ? "#1f2429" : "#ffffff"}
+                  strokeWidth={1.2}
+                />
+              </g>
+            )}
+          </svg>
+        )}
+      </div>
     </div>
   );
 };

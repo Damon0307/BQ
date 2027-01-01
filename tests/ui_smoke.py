@@ -137,8 +137,9 @@ with sync_playwright() as p:
  page.locator("aside button").filter(has_text="自命不凡").first.click()
  row=page.locator("tr").filter(has_text="点击备注").first
  row.locator("td").first.click()
+ page.locator('[data-bq-intraday-volume="true"]').first.wait_for()
  page.evaluate("""()=>{window.origSet=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='bq_memos')throw Error('模拟磁盘只读');return window.origSet.call(this,k,v)}}""")
- page.get_by_placeholder("为什么关注它？").fill("测试买入逻辑")
+ page.locator('[data-bq-memo-field="sector"]').fill("主线回流")
  page.get_by_text("保存失败，请重试",exact=False).first.wait_for()
  assert page.locator("aside button").filter(has_text="导入备份").count() == 0
  page.locator('aside button[data-bq-portable-toggle="true"]').click()
@@ -148,12 +149,15 @@ with sync_playwright() as p:
  page.evaluate("()=>{Storage.prototype.setItem=window.origSet}")
  page.locator("tr").get_by_role("button",name="重试",exact=True).first.click()
  print("PASS: unsaved memo blocks import until retry")
- page.wait_for_function("localStorage.bq_memos?.includes('测试买入逻辑')")
+ page.wait_for_function("localStorage.bq_memos?.includes('主线回流')")
+ page.locator('[data-bq-memo-field="notes"]').fill("第一行计划\n第二行观察")
+ page.wait_for_function("localStorage.bq_memos?.includes('第二行观察')")
  page.reload()
  page.locator("aside button").filter(has_text="自命不凡").first.click()
  row=page.locator("tr").filter(has_text="有备注").first
  row.locator("td").first.click()
- assert page.get_by_placeholder("为什么关注它？").input_value()=="测试买入逻辑"
+ assert page.locator('[data-bq-memo-field="sector"]').input_value()=="主线回流"
+ assert page.locator('[data-bq-memo-field="notes"]').input_value()=="第一行计划\n第二行观察"
  row.locator('[title="将当前行情写入复盘便签"]').click()
  page.wait_for_function("JSON.parse(localStorage.bq_portable_preview_v1).notes.some(n=>n.title.endsWith('盯盘笔记'))")
  nid=page.evaluate("JSON.parse(localStorage.bq_portable_preview_v1).notes.find(n=>n.title.endsWith('盯盘笔记')).id")
@@ -161,7 +165,7 @@ with sync_playwright() as p:
  page.wait_for_function("document.activeElement.tagName==='TEXTAREA'")
  page.keyboard.insert_text("直接输入成功")
  body=page.locator("textarea").first.input_value()
- assert body.startswith("## 观察记录\n直接输入成功") and "测试买入逻辑" in body
+ assert body.startswith("## 观察记录\n直接输入成功") and "板块节奏怎么样？ 主线回流" in body and "第二行观察" in body
  print("PASS: inline memo persistence and stock note focus")
  b.close()
 server.shutdown()

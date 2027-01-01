@@ -120,6 +120,8 @@ function buildMockStockIntraday(q: StockQuote): StockIntraday {
   const count = 180;
   const points: IntradayPoint[] = [];
   let sumPrice = 0;
+  let prevPrice = open;
+  const avgMinVol = Math.max(80, (q.volume > 0 ? q.volume : 180000) / count);
 
   for (let i = 0; i < count; i++) {
     const t = i / (count - 1);
@@ -135,10 +137,17 @@ function buildMockStockIntraday(q: StockQuote): StockIntraday {
     if (i === count - 1) price = target;
     price = Math.max(low, Math.min(high, Number(price.toFixed(2))));
     sumPrice += price;
+    // Realistic U-shaped A-share intraday volume with spikes on sharper price moves
+    const uShape = 1.45 - 0.85 * Math.sin(t * Math.PI) + (i < 12 ? 0.65 : 0) + (i > count - 12 ? 0.45 : 0);
+    const moveBoost = 1 + Math.min(2.2, (Math.abs(price - prevPrice) / Math.max(amp, 0.01)) * 6.5);
+    const jitter = 0.65 + (((seed + i * 73) % 100) / 100) * 0.7;
+    const volume = Math.max(10, Math.round(avgMinVol * uShape * moveBoost * jitter * 0.55));
+    prevPrice = price;
     points.push({
       time: `${hh}:${mm}`,
       price,
       avg_price: isIndex ? null : Number((sumPrice / (i + 1)).toFixed(2)),
+      volume,
     });
   }
 

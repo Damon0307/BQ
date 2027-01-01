@@ -210,6 +210,7 @@ export interface IntradayPoint {
   time: string;
   price: number;
   avg_price?: number | null;
+  volume?: number | null;
 }
 
 export interface StockIntraday {

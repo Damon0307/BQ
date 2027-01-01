@@ -4,6 +4,8 @@ import {
   aShareMinuteIndex,
   buildIntradaySvgGeometry,
   computeChartDomain,
+  findNearestIntradayIndex,
+  formatAxisVolume,
   getBoardLimitRatio,
 } from "./intradayChart";
 
@@ -112,5 +114,40 @@ describe("intradayChart", () => {
     expect(single.linePath).toContain("M ");
     expect(single.linePath).not.toContain("NaN");
     expect(single.areaPath).not.toContain("NaN");
+    expect(single.hasVolume).toBe(false);
+    expect(single.maxVolume).toBe(0);
+  });
+
+  it("tracks per-minute volume direction, maxVolume, and exact edge hover points", () => {
+    const pts: IntradayPoint[] = [
+      { time: "09:30", price: 10.2, volume: 1200 },
+      { time: "11:30", price: 10.0, volume: 4500 },
+      { time: "13:00", price: 10.0, volume: 800 },
+      { time: "15:00", price: 10.5, volume: 18500 },
+    ];
+    const geo = buildIntradaySvgGeometry({
+      points: pts,
+      prevClose: 10.0,
+      mode: "auto",
+      symbol: "sz000001",
+      compact: false,
+      width: 800,
+      height: 126,
+      padLeft: 54,
+      padRight: 52,
+      padTop: 10,
+      padBottom: 2,
+    });
+    expect(geo.hasVolume).toBe(true);
+    expect(geo.maxVolume).toBe(18500);
+    expect(geo.mappedPoints.map((p) => p.volumeDirection)).toEqual(["up", "down", "flat", "up"]);
+    // Leftmost point sits at padLeft (54) and rightmost at width - padRight (748)
+    expect(geo.mappedPoints[0].x).toBeCloseTo(54, 1);
+    expect(geo.mappedPoints[3].x).toBeCloseTo(748, 1);
+    expect(findNearestIntradayIndex(geo.mappedPoints, 54)).toBe(0);
+    expect(findNearestIntradayIndex(geo.mappedPoints, 748)).toBe(3);
+    expect(formatAxisVolume(850)).toBe("850");
+    expect(formatAxisVolume(18500)).toBe("1.9万");
+    expect(formatAxisVolume(250000)).toBe("25万");
   });
 });

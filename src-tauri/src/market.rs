@@ -832,6 +832,7 @@ fn record_session_tick(
         time: time_str,
         price: quote.price,
         avg_price: None,
+        volume: None,
     });
     if entry.1.len() > 241 {
         let excess = entry.1.len() - 241;
@@ -905,6 +906,8 @@ pub fn parse_tencent_intraday(
 
     let index_flag = is_index_symbol(&sym);
     let mut points: Vec<IntradayPoint> = Vec::with_capacity(rows.len());
+    let mut prev_committed_cum_vol: Option<f64> = None;
+    let mut cur_cum_vol: Option<f64> = None;
     for row in rows {
         let Some(line) = row.as_str() else {
             continue;
@@ -920,6 +923,16 @@ pub fn parse_tencent_intraday(
         if price <= 0.0 || !price.is_finite() {
             continue;
         }
+        let raw_cum_vol = if parts.len() >= 3 {
+            let v = parse_f64_or_zero(parts[2]);
+            if v.is_finite() && v >= 0.0 {
+                Some(v)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let avg_price = if !index_flag && parts.len() >= 4 {
             let cum_vol = parse_f64_or_zero(parts[2]);
             let cum_amt = parse_f64_or_zero(parts[3]);
@@ -936,15 +949,30 @@ pub fn parse_tencent_intraday(
 
         if let Some(last) = points.last_mut() {
             if last.time == time {
+                let minute_vol =
+                    raw_cum_vol.map(|cv| (cv - prev_committed_cum_vol.unwrap_or(0.0)).max(0.0));
                 last.price = price;
                 last.avg_price = avg_price;
+                last.volume = minute_vol;
+                if raw_cum_vol.is_some() {
+                    cur_cum_vol = raw_cum_vol;
+                }
                 continue;
             }
+        }
+        if let Some(prev_cv) = cur_cum_vol {
+            prev_committed_cum_vol = Some(prev_cv);
+        }
+        let minute_vol =
+            raw_cum_vol.map(|cv| (cv - prev_committed_cum_vol.unwrap_or(0.0)).max(0.0));
+        if raw_cum_vol.is_some() {
+            cur_cum_vol = raw_cum_vol;
         }
         points.push(IntradayPoint {
             time,
             price,
             avg_price,
+            volume: minute_vol,
         });
     }
 
@@ -1011,6 +1039,16 @@ pub fn parse_eastmoney_intraday(
         if price <= 0.0 || !price.is_finite() {
             continue;
         }
+        let volume = if parts.len() >= 6 {
+            let v = parse_f64_or_zero(parts[5]);
+            if v.is_finite() && v >= 0.0 {
+                Some(v)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let avg_price = if !index_flag && parts.len() >= 8 {
             valid_avg_price(parse_f64_or_zero(parts[7]), price)
         } else {
@@ -1020,6 +1058,7 @@ pub fn parse_eastmoney_intraday(
             if last.time == time {
                 last.price = price;
                 last.avg_price = avg_price;
+                last.volume = volume;
                 continue;
             }
         }
@@ -1027,6 +1066,7 @@ pub fn parse_eastmoney_intraday(
             time,
             price,
             avg_price,
+            volume,
         });
     }
 
@@ -1735,11 +1775,12 @@ mod tests {
                         "data": [
                             "0930 1518.00 100 15180000.00",
                             "0931 1522.00 200 30400000.00",
-                            "0931 1524.00 250 38010000.00"
+                            "0931 1524.00 250 38010000.00",
+                            "0932 1526.00 310 47166000.00"
                         ]
                     },
                     "qt": {
-                        "sh600519": ["1", "贵州茅台", "600519", "1524.00", "1515.00"]
+                        "sh600519": ["1", "贵州茅台", "600519", "1526.00", "1515.00"]
                     }
                 }
             }
@@ -1748,13 +1789,17 @@ mod tests {
         assert_eq!(parsed.trade_date, "2026-12-30");
         assert_eq!(parsed.prev_close, 1515.0);
         assert_eq!(parsed.source, "tencent");
-        assert_eq!(parsed.points.len(), 2); // deduplicated 09:31
+        assert_eq!(parsed.points.len(), 3); // deduplicated 09:31
         assert_eq!(parsed.points[0].time, "09:30");
         assert_eq!(parsed.points[0].avg_price, Some(1518.0));
+        assert_eq!(parsed.points[0].volume, Some(100.0));
         assert_eq!(parsed.points[1].price, 1524.0);
         assert_eq!(parsed.points[1].avg_price, Some(1520.4));
+        assert_eq!(parsed.points[1].volume, Some(150.0)); // 250 - 100 without double counting
+        assert_eq!(parsed.points[2].time, "09:32");
+        assert_eq!(parsed.points[2].volume, Some(60.0)); // 310 - 250
 
-        // Index returns None for avg_price even when cum_vol/amt present
+        // Index returns None for avg_price even when cum_vol/amt present, while keeping volume
         let idx_json = r#"{
             "code": 0,
             "data": {
@@ -1772,6 +1817,7 @@ mod tests {
         let idx_parsed = parse_tencent_intraday(idx_json, "sh000001", 3369.18, "2026-12-30T06:00:00Z").unwrap();
         assert_eq!(idx_parsed.prev_close, 3369.18);
         assert_eq!(idx_parsed.points[0].avg_price, None);
+        assert_eq!(idx_parsed.points[0].volume, Some(10000.0));
     }
 
     #[test]
@@ -1793,7 +1839,9 @@ mod tests {
         assert_eq!(parsed.points[0].time, "09:30");
         assert_eq!(parsed.points[0].price, 267.5);
         assert_eq!(parsed.points[0].avg_price, Some(267.25));
+        assert_eq!(parsed.points[0].volume, Some(1200.0));
         assert_eq!(parsed.points[1].time, "13:00");
         assert_eq!(parsed.points[1].price, 264.15);
+        assert_eq!(parsed.points[1].volume, Some(5000.0));
     }
 }

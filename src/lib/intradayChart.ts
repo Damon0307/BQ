@@ -10,6 +10,8 @@ export interface ChartDomain {
   dataMax: number;
 }
 
+export type VolumeBarDirection = "up" | "down" | "flat";
+
 export interface MappedIntradayPoint {
   x: number;
   y: number;
@@ -17,6 +19,8 @@ export interface MappedIntradayPoint {
   time: string;
   price: number;
   avgPrice: number | null;
+  volume: number | null;
+  volumeDirection: VolumeBarDirection;
 }
 
 export interface IntradaySvgGeometry {
@@ -27,6 +31,8 @@ export interface IntradaySvgGeometry {
   refY: number | null;
   mappedPoints: MappedIntradayPoint[];
   lastPoint: MappedIntradayPoint | null;
+  maxVolume: number;
+  hasVolume: boolean;
 }
 
 /**
@@ -229,6 +235,7 @@ export function buildIntradaySvgGeometry(options: {
   };
 
   const valid = points.filter((p) => Number.isFinite(p.price) && p.price > 0);
+  let maxVolume = 0;
   const mappedPoints: MappedIntradayPoint[] = valid.map((pt, idx) => {
     let x: number;
     if (valid.length === 1) {
@@ -242,6 +249,17 @@ export function buildIntradaySvgGeometry(options: {
       pt.avg_price != null && Number.isFinite(pt.avg_price) && pt.avg_price > 0
         ? pt.avg_price
         : null;
+    const volume =
+      pt.volume != null && Number.isFinite(pt.volume) && pt.volume >= 0
+        ? pt.volume
+        : null;
+    if (volume !== null && volume > maxVolume) {
+      maxVolume = volume;
+    }
+    const compareRef = idx === 0 ? domain.refPrice : valid[idx - 1].price;
+    const diff = pt.price - compareRef;
+    const volumeDirection: VolumeBarDirection =
+      diff > 1e-6 ? "up" : diff < -1e-6 ? "down" : "flat";
     return {
       x: Number(x.toFixed(2)),
       y: Number(mapY(pt.price).toFixed(2)),
@@ -249,6 +267,8 @@ export function buildIntradaySvgGeometry(options: {
       time: pt.time,
       price: pt.price,
       avgPrice,
+      volume,
+      volumeDirection,
     };
   });
 
@@ -291,5 +311,60 @@ export function buildIntradaySvgGeometry(options: {
     refY,
     mappedPoints,
     lastPoint,
+    maxVolume,
+    hasVolume: maxVolume > 0,
   };
+}
+
+/**
+ * Converts a mouse clientX/clientY into exact SVG user-space X,
+ * eliminating viewBox letterboxing drift at the left and right edges.
+ */
+export function clientXToSvgX(
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+  viewBoxWidth: number
+): number {
+  const ctm = typeof svg.getScreenCTM === "function" ? svg.getScreenCTM() : null;
+  if (ctm && Number.isFinite(ctm.a) && Math.abs(ctm.a) > 1e-6) {
+    if (typeof DOMPoint === "function") {
+      try {
+        const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+        if (Number.isFinite(pt.x)) return pt.x;
+      } catch {
+        // fall through to linear inverse
+      }
+    }
+    return (clientX - ctm.e) / ctm.a;
+  }
+  const rect = svg.getBoundingClientRect();
+  return ((clientX - rect.left) / Math.max(1, rect.width)) * viewBoxWidth;
+}
+
+/** Finds the mapped point index closest to a given SVG X coordinate. */
+export function findNearestIntradayIndex(
+  points: MappedIntradayPoint[],
+  svgX: number
+): number | null {
+  if (points.length === 0 || !Number.isFinite(svgX)) return null;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const dist = Math.abs(points[i].x - svgX);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+/** Compact formatter for the left-axis peak minute volume (in lots / 手). */
+export function formatAxisVolume(lots: number): string {
+  if (!Number.isFinite(lots) || lots <= 0) return "0";
+  if (lots >= 100_000_000) return `${(lots / 100_000_000).toFixed(1)}亿`;
+  if (lots >= 100_000) return `${(lots / 10_000).toFixed(0)}万`;
+  if (lots >= 10_000) return `${(lots / 10_000).toFixed(1)}万`;
+  return `${Math.round(lots)}`;
 }

@@ -17,7 +17,13 @@ fn valid_symbol(s: &str) -> bool {
 }
 
 fn check_memo(s: &str, v: &[String;3]) -> Result<(),String> {
-    if !valid_symbol(s) || v.iter().any(|x| x.chars().count()>160 || x.contains(['\r','\n'])) {
+    if !valid_symbol(s)
+        || v[0].chars().count() > 500
+        || v[1].chars().count() > 500
+        || v[2].chars().count() > 2000
+        || v[0].contains(['\r', '\n'])
+        || v[1].contains(['\r', '\n'])
+    {
         return Err("股票代码或备注格式无效".into());
     }
     Ok(())
@@ -258,7 +264,7 @@ mod tests {
         let mut work=StorageEngine::open(Some(b.path().into())).unwrap();
         let note=home.create_note(None,Some("家中记录".into()),Some("家庭版".into())).unwrap();
         home.add_watch_stock("sh603200","上海洗霸").unwrap();
-        home.stock_memos(Some("sh603200".into()),Some(["逻辑".into(),"观察".into(),"备注".into()])).unwrap();
+        home.stock_memos(Some("sh603200".into()),Some(["主线回流".into(),"放量突破".into(),"第一行备注\n第二行观察".into()])).unwrap();
         home.save_asset_bytes(b"fixture","png").unwrap();
         let path=home.create_backup_zip().unwrap().path;
         let run=|db:&mut StorageEngine,mode:&str| {
@@ -267,7 +273,9 @@ mod tests {
         };
         let result=run(&mut work,"merge");
         assert!(result["backup"].as_str().unwrap().starts_with("bq-before-import"));
-        assert_eq!(work.stock_memos(None,None).unwrap()["sh603200"][1],"观察");
+        let imported_memos = work.stock_memos(None,None).unwrap();
+        assert_eq!(imported_memos["sh603200"][1],"放量突破");
+        assert_eq!(imported_memos["sh603200"][2],"第一行备注\n第二行观察");
         assert_eq!(result["assets"],1);
         let imported=work.get_raw_note(&note.id).unwrap().unwrap();
         let raw=fs::read_to_string(&imported.file_path).unwrap();

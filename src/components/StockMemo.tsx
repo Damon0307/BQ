@@ -2,7 +2,21 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../lib/api";
 
-const labels = ["买入逻辑", "观察重点", "自定义备注"];
+const FIXED_QUESTIONS = [
+  {
+    key: "sector",
+    index: 0,
+    label: "1. 板块节奏怎么样？",
+    placeholder: "如：主线领涨 / 轮动分歧 / 退潮观望…",
+  },
+  {
+    key: "stock",
+    index: 1,
+    label: "2. 个股情况怎么样？",
+    placeholder: "如：放量突破 / 承接强弱 / 关键支撑位…",
+  },
+] as const;
+
 type Memos = Record<string, string[]>;
 let pending = Promise.resolve();
 const dirty = new Map<string, string[]>();
@@ -23,7 +37,12 @@ export async function readMemos(): Promise<Memos> {
 }
 
 export function memoText(values?: string[]) {
-  return values?.map((value, i) => value.trim() ? labels[i] + "：" + value.trim() + "\n\n" : "").join("") || "";
+  if (!values) return "";
+  const lines: string[] = [];
+  if (values[0]?.trim()) lines.push(`${FIXED_QUESTIONS[0].label} ${values[0].trim()}`);
+  if (values[1]?.trim()) lines.push(`${FIXED_QUESTIONS[1].label} ${values[1].trim()}`);
+  if (values[2]?.trim()) lines.push(`其他备注：\n${values[2].trim()}`);
+  return lines.length ? lines.join("\n\n") + "\n\n" : "";
 }
 
 export function useMemos(onToast: (s: string) => void) {
@@ -58,25 +77,89 @@ export function useMemos(onToast: (s: string) => void) {
   }
   function editor(symbol: string) {
     if (!data) return "备注暂不可用";
-    const values = data[symbol] || ["", "", ""];
-    return <>
-      <div className="grid gap-3 lg:grid-cols-3">
-        {labels.map((label, i) => (
-          <label key={label} className="min-w-0 text-xs">
-            {label}
-            <input className="mt-1 block w-full rounded-lg border bg-transparent px-2 py-2 text-sm"
-              style={{borderColor:"var(--bq-border)"}} value={values[i]} maxLength={160}
-              placeholder={["为什么关注它？", "接下来观察什么？", "写一句提醒…"][i]}
-              onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur(); }}
-              onChange={e => save(symbol, values.map((v, j) => j === i ? e.target.value : v))}/>
-          </label>
-        ))}
+    const raw = data[symbol];
+    const values: [string, string, string] = [
+      raw?.[0] ?? "",
+      raw?.[1] ?? "",
+      raw?.[2] ?? "",
+    ];
+    const updateField = (idx: 0 | 1 | 2, nextVal: string) => {
+      const next: [string, string, string] = [...values];
+      next[idx] = nextVal;
+      save(symbol, next);
+    };
+    const focusSibling = (el: HTMLElement, field: string) => {
+      const box = el.closest("[data-bq-stock-memo]");
+      const target = box?.querySelector<HTMLElement>(`[data-bq-memo-field="${field}"]`);
+      target?.focus();
+    };
+    return (
+      <div
+        data-bq-stock-memo={symbol}
+        className="rounded-lg border px-3 py-2.5 text-xs"
+        style={{
+          borderColor: "var(--bq-border)",
+          background: "var(--bq-surface)",
+        }}
+      >
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="font-semibold opacity-80">观察记录</span>
+          <div role="status" className="text-[11px] opacity-65">
+            {status || "自动保存"}
+            {dirty.size > 0 && status !== "保存中…" && (
+              <button
+                type="button"
+                className="ml-2 underline cursor-pointer"
+                onClick={() => dirty.forEach((v, k) => save(k, v))}
+              >
+                重试
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="divide-y" style={{ borderColor: "var(--bq-border)" }}>
+          {FIXED_QUESTIONS.map((q) => (
+            <label
+              key={q.key}
+              className="flex flex-wrap items-baseline gap-x-2 gap-y-1 py-1.5 sm:flex-nowrap"
+              style={{ borderColor: "var(--bq-border)" }}
+            >
+              <span className="shrink-0 font-medium opacity-85">{q.label}</span>
+              <input
+                type="text"
+                data-bq-memo-field={q.key}
+                className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:opacity-45"
+                style={{ color: "var(--bq-text)" }}
+                value={values[q.index]}
+                maxLength={500}
+                placeholder={q.placeholder}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    focusSibling(e.currentTarget, q.index === 0 ? "stock" : "notes");
+                  }
+                }}
+                onChange={(e) => updateField(q.index, e.target.value)}
+              />
+            </label>
+          ))}
+
+          <div className="pt-2" style={{ borderColor: "var(--bq-border)" }}>
+            <textarea
+              data-bq-memo-field="notes"
+              rows={3}
+              maxLength={2000}
+              value={values[2]}
+              placeholder="其他备注（自由记录买卖计划、盘中异动、复盘想法…）"
+              className="block w-full resize-y bg-transparent text-xs leading-relaxed outline-none placeholder:opacity-45"
+              style={{ color: "var(--bq-text)" }}
+              onChange={(e) => updateField(2, e.target.value)}
+            />
+          </div>
+        </div>
       </div>
-      <div role="status" className="mt-1 text-right text-xs opacity-75">{status || "自动保存"}
-        {dirty.size > 0 && status !== "保存中…" && <button className="ml-2 underline"
-          onClick={() => dirty.forEach((v,k) => save(k,v))}>重试</button>}
-      </div>
-    </>;
+    );
   }
   return { data, editor };
 }
